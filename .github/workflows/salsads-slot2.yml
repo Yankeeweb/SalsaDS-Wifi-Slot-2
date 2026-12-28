@@ -1,4 +1,4 @@
-name: SalsaDS Slot-2 CI validation
+name: SalsaDS Slot-2 PKG
 
 "on":
   push:
@@ -6,10 +6,67 @@ name: SalsaDS Slot-2 CI validation
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  validate:
-    name: Validate workflow registration
-    runs-on: ubuntu-latest
+  pkg:
+    name: Build PS3 PKG
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
     steps:
-      - name: Confirm runner
-        run: echo "GitHub Actions workflow parsed and runner started."
+      - name: Checkout del parche
+        uses: actions/checkout@v4
+        with:
+          path: parche
+
+      - name: Checkout de SalsaDS
+        uses: actions/checkout@v4
+        with:
+          repository: ricowp81/SalsaDS
+          ref: 93a2056c2ef6643ac1d93d58eb578cfaa51deeb0
+          path: salsads
+          fetch-depth: 0
+
+      - name: Checkout de Salsa64
+        uses: actions/checkout@v4
+        with:
+          repository: ricowp81/Salsa64
+          ref: 69b4d844df702a9f138bd8fe5689eda4f607e8b0
+          path: salsa64
+
+      - name: Verificar y aplicar el parche Slot-2
+        run: |
+          git -C salsads apply --check ../parche/salsads-slot2-fase1.patch
+          git -C salsads apply ../parche/salsads-slot2-fase1.patch
+
+      - name: Recuperar el toolchain guardado
+        id: toolchain-cache
+        uses: actions/cache@v4
+        with:
+          path: toolchain.tar
+          key: salsa64-toolchain-69b4d844df702a9f138bd8fe5689eda4f607e8b0
+
+      - name: Construir el toolchain (solo en la primera ejecución)
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        run: |
+          docker build -f salsa64/docker/Dockerfile -t salsa64-toolchain:dev salsa64
+          docker save -o toolchain.tar salsa64-toolchain:dev
+
+      - name: Cargar el toolchain guardado
+        if: steps.toolchain-cache.outputs.cache-hit == 'true'
+        run: docker load -i toolchain.tar
+
+      - name: Compilar el PKG
+        working-directory: salsads
+        env:
+          SALSADS_IMAGE: salsa64-toolchain:dev
+        run: tools/build.sh -C tests/phase4/nucleo-jit pkg
+
+      - name: Publicar el PKG compilado
+        uses: actions/upload-artifact@v4
+        with:
+          name: salsads-slot2-pkg
+          path: salsads/build/salsads-nucleo-jit/*.pkg
+          if-no-files-found: error
+          retention-days: 14
