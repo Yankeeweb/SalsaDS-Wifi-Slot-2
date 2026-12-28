@@ -1,0 +1,209 @@
+From 53e66909e1b7563b7701124f353511cd7537a0b2 Mon Sep 17 00:00:00 2001
+From: SalsaDS <s@localhost>
+Date: Mon, 28 Dec 2026 23:19:31 +0000
+Subject: [PATCH] Wifi: baliza del punto de acceso virtual (prototipo)
+
+---
+ src/core/nds.h            |  1 +
+ src/core/nds_priv.h       |  1 +
+ src/core/sched.c          |  1 +
+ src/core/wifi.c           | 69 +++++++++++++++++++++++++++++++++++++++
+ tests/unit/main.c         |  2 ++
+ tests/unit/test_wifi_ap.c | 42 ++++++++++++++++++++++++
+ 6 files changed, 116 insertions(+)
+ create mode 100644 tests/unit/test_wifi_ap.c
+
+diff --git a/src/core/nds.h b/src/core/nds.h
+index 1c500a6..3afa30f 100644
+--- a/src/core/nds.h
++++ b/src/core/nds.h
+@@ -221,6 +221,7 @@ struct nds_spi {
+ struct nds_wifi {
+ 	uint8_t regs[0x300], ram[0x2000], bb[0x100];
+ 	uint16_t random;
++	uint16_t beacon_lines, beacon_seq; /* punto de acceso virtual */
+ };
+ 
+ struct nds_rtc {
+diff --git a/src/core/nds_priv.h b/src/core/nds_priv.h
+index ae43eb9..fbb46da 100644
+--- a/src/core/nds_priv.h
++++ b/src/core/nds_priv.h
+@@ -81,6 +81,7 @@ void nds_event_set(struct nds *n, int ev, uint64_t when);
+  * una vez hasta el primer evento pendiente o, si ya venció dentro del tramo en curso, hasta el final del tramo (los eventos se
+  * atienden recién ahí; hasta entonces el registro no cambia y la CPU solo giraría en el bucle del juego). */
+ void nds_poll_skip(struct nds *n, int cpu, int ev);
++void nds_wifi_line(struct nds *n);
+ void nds_irq_update(struct nds *n, int cpu);
+ void nds_halt_check(struct nds *n);
+ void nds_cpu_halt(struct nds *n, int cpu); /* HALT: espera IE & IF (ARM7) o la línea de IRQ (ARM9) */
+diff --git a/src/core/sched.c b/src/core/sched.c
+index 316b129..faf4abd 100644
+--- a/src/core/sched.c
++++ b/src/core/sched.c
+@@ -649,6 +649,7 @@ static void ev_line(struct nds *n, uint64_t t)
+ 		if ((ds & 0x20u) && line == lyc_of(ds))
+ 			nds_irq_raise(n, cpu, NDS_IRQ_VCOUNT);
+ 	}
++	nds_wifi_line(n);
+ 	if (line == 0)
+ 		nds_video_frame_begin(n);
+ 	if (n->vid.submit_pending)
+diff --git a/src/core/wifi.c b/src/core/wifi.c
+index 9ad2605..92ffc3e 100644
+--- a/src/core/wifi.c
++++ b/src/core/wifi.c
+@@ -97,6 +97,8 @@ static void write16(struct nds_wifi *w, unsigned off, uint16_t v)
+ 		if (!v) wr16le(w->regs + 0x03C, rd16le(w->regs + 0x03C) & 3u);
+ 		return;
+ 	}
++	if (off == 0x030 && (v & 1u)) /* copiar el cursor de escritura */
++		wr16le(w->regs + 0x054, rd16le(w->regs + 0x056));
+ 	if (off == 0x158) {
+ 		unsigned index = v & 0xFFu;
+ 		if ((v >> 12) == 5 && bb_writable(index))
+@@ -116,6 +118,73 @@ static void write16(struct nds_wifi *w, unsigned off, uint16_t v)
+ 		}
+ }
+ 
++/* ---- punto de acceso virtual: solo la baliza (prototipo) --------------------------------------------------------------
++ * Trama tomada de DeSmuME (wifi.cpp, SoftAP_Beacon; GPL-2.0-or-later). */
++#define BEACON_LINES 2063u /* unos 131 ms (128 TU) */
++static const uint8_t beacon[] = {
++	0x80,0x00, 0x00,0x00, 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF, 0x00,0xF0,0x1A,0x2B,0x3C,0x4D, 0x00,0xF0,0x1A,0x2B,0x3C,0x4D, 0x00,0x00,
++	0,0,0,0,0,0,0,0, 0x80,0x00, 0x21,0x00, 0x01,0x02,0x82,0x84, 0x03,0x01,0x06, 0x05,0x04,0x02,0x01,0x00,0x00,
++	0x00,0x06,'S','o','f','t','A','P',
++};
++
++static void wifi_irq(struct nds *n, unsigned bit)
++{
++	struct nds_wifi *w = &n->wifi;
++	const uint16_t ie = rd16le(w->regs + 0x012), old = rd16le(w->regs + 0x010);
++
++	wr16le(w->regs + 0x010, old | (1u << bit));
++	if (!(old & ie) && (ie & (1u << bit)))
++		nds_irq_raise(n, NDS_CPU7, 1u << 24);
++}
++
++/* Copia cabecera RX de 12 bytes + trama al búfer circular. Si no cabe, se descarta. */
++static void receive(struct nds *n, const uint8_t *frame, unsigned len)
++{
++	struct nds_wifi *w = &n->wifi;
++	const unsigned begin = rd16le(w->regs + 0x050) & 0x1FFEu, end = rd16le(w->regs + 0x052) & 0x1FFEu;
++	const unsigned total = (12u + len + 3u) & ~3u;
++	unsigned at = (rd16le(w->regs + 0x054) * 2u) & 0x1FFEu;
++	const unsigned rd = (rd16le(w->regs + 0x05A) * 2u) & 0x1FFEu;
++	uint8_t hdr[12] = {0};
++
++	if (end <= begin || at < begin || at >= end || total >= end - begin)
++		return;
++	if (rd != at && (rd + (end - begin) - at) % (end - begin) <= total)
++		return;
++	wr16le(hdr, 0x0011);     /* baliza */
++	wr16le(hdr + 2, 0x0040);
++	wr16le(hdr + 6, 0x0014); /* 2 Mbit/s */
++	wr16le(hdr + 8, (uint16_t)len);
++	wr16le(hdr + 10, 0xC0C0);
++	wifi_irq(n, 6);
++	for (unsigned i = 0; i < total; i++) {
++		w->ram[at] = i < 12 ? hdr[i] : i - 12 < len ? frame[i - 12] : 0;
++		if (++at >= end)
++			at = begin;
++	}
++	wr16le(w->regs + 0x054, (uint16_t)(at / 2));
++	wifi_irq(n, 0);
++}
++
++void nds_wifi_line(struct nds *n)
++{
++	struct nds_wifi *w = &n->wifi;
++	uint8_t f[sizeof beacon];
++	uint64_t us;
++
++	if (n->wifi_off || !(rd16le(w->regs + 0x004) & 1u) || !(rd16le(w->regs + 0x030) & 0x8000u))
++		return;
++	if (++w->beacon_lines < BEACON_LINES)
++		return;
++	w->beacon_lines = 0;
++	memcpy(f, beacon, sizeof f);
++	wr16le(f + 22, (uint16_t)(w->beacon_seq++ << 4));
++	us = n->time / 67u;
++	for (int i = 0; i < 8; i++)
++		f[24 + i] = (uint8_t)(us >> (8 * i));
++	receive(n, f, sizeof f);
++}
++
+ uint32_t nds_wifi_read(struct nds *n, uint32_t a, int sz)
+ {
+ 	struct nds_wifi *w = &n->wifi;
+diff --git a/tests/unit/main.c b/tests/unit/main.c
+index 16084b8..2bf69fc 100644
+--- a/tests/unit/main.c
++++ b/tests/unit/main.c
+@@ -39,6 +39,7 @@ void test_r3d_vrow(void);
+ void test_save(void);
+ void test_wifi(void);
+ void test_slot2(void);
++void test_wifi_ap(void);
+ void test_video_capture(void);
+ void test_vram7(void);
+ void test_jit_overlay(void);
+@@ -120,6 +121,7 @@ int main(int argc, char **argv)
+ 	test_save();
+ 	test_wifi();
+ 	test_slot2();
++	test_wifi_ap();
+ 	test_video_capture();
+ 	test_vram7();
+ 	test_jit_overlay();
+diff --git a/tests/unit/test_wifi_ap.c b/tests/unit/test_wifi_ap.c
+new file mode 100644
+index 0000000..40070d7
+--- /dev/null
++++ b/tests/unit/test_wifi_ap.c
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* La baliza del punto de acceso virtual llega al búfer RX como la pediría un programa del ARM7. */
++#include <string.h>
++#include "check.h"
++#include "core/nds_priv.h"
++
++static struct nds M;
++
++static void wr(unsigned off, uint16_t v)
++{
++	nds_bus_write(&M, NDS_CPU7, 0x04808000u + off, 2, v);
++}
++
++void test_wifi_ap(void);
++
++void test_wifi_ap(void)
++{
++	nds_init(&M);
++	wr(0x004, 1);
++	wr(0x012, 1);
++	wr(0x050, 0x4C00);
++	wr(0x052, 0x5F60);
++	wr(0x056, 0x0600);
++	wr(0x05A, 0x0600);
++	wr(0x030, 0x8001);
++	for (int i = 0; i < 2062; i++)
++		nds_wifi_line(&M);
++	CHECK(rd16le(M.wifi.regs + 0x054) == 0x0600);
++	nds_wifi_line(&M);
++	CHECK(rd16le(M.wifi.ram + 0x0C00) == 0x0011);
++	CHECK(rd16le(M.wifi.ram + 0x0C00 + 12) == 0x0080);
++	CHECK(!memcmp(M.wifi.ram + 0x0C00 + 12 + rd16le(M.wifi.ram + 0x0C00 + 8) - 6, "SoftAP", 6));
++	CHECK(rd16le(M.wifi.regs + 0x054) > 0x0600);
++	CHECK((rd16le(M.wifi.regs + 0x010) & 1u) != 0);
++	CHECK((M.io[NDS_CPU7].ifl & (1u << 24)) != 0);
++	/* apagada la recepción, no llega nada más */
++	const uint16_t before = rd16le(M.wifi.regs + 0x054);
++	wr(0x030, 0);
++	for (int i = 0; i < 5000; i++)
++		nds_wifi_line(&M);
++	CHECK(rd16le(M.wifi.regs + 0x054) == before);
++}
+-- 
+2.43.0
+
