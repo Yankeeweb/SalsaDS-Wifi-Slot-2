@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Apply DHCP v2 BOOTP broadcast handling and per-DHCP RX delivery counters."""
+import os
 import pathlib
 import sys
 
@@ -103,6 +104,14 @@ replace_once(
     "\t\t\tw->reply_is_dhcp = 0;\n"
     "\t\t\tw->reply_len = 0;\n",
 )
+run_id = os.environ.get("GITHUB_RUN_ID", "local")
+log_tag = f"dhcpv2-{run_id}"
+replace_once(
+    "tests/phase1/nucleo/main.c",
+    '\tsalsads_log_init_banner("nucleo", banner);',
+    f'\tsalsads_log_init_banner("{log_tag}", banner);',
+)
+
 replace_once(
     "tests/phase1/nucleo/main.c",
     "\tsalsads_log(\"wifi: DHCP rx=%u offer=%u ack=%u nak=%u malformed=%u\",\n"
