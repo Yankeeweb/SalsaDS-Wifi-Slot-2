@@ -1,29 +1,44 @@
 diff --git a/src/core/nds.h b/src/core/nds.h
 --- a/src/core/nds.h
 +++ b/src/core/nds.h
-@@ -223,7 +223,11 @@
--	uint8_t regs[0x300], ram[0x2000], bb[0x100];
--	uint16_t random;
--	uint16_t beacon_lines, beacon_seq; /* punto de acceso virtual */
+@@ -221,13 +221,17 @@ struct nds_wifi {
+ struct nds_wifi {
+ 	uint8_t regs[0x300], ram[0x2000], bb[0x100];
+ 	uint16_t random;
+ 	uint16_t beacon_lines, beacon_seq; /* punto de acceso virtual */
 -	uint8_t reply[96], reply_len, reply_wait; /* respuesta pendiente de entregar */
--	uint16_t us_frac;
--	uint64_t seen_r[6], seen_w[6]; /* diagnóstico: un bit por registro 0x000..0x2FE */
--	uint32_t n_beacon, n_probe, n_auth, n_assoc, n_data, n_other, n_reply, n_drop;
-+	uint8_t regs[0x300], ram[0x2000], bb[0x100];
-+	uint16_t random;
-+	uint16_t beacon_lines, beacon_seq; /* punto de acceso virtual */
 +	uint8_t reply[512]; /* admite una trama DHCP completa */
+-	uint16_t us_frac;
 +	uint16_t reply_len; /* longitud de trama, no incluye FCS */
+-	uint64_t seen_r[6], seen_w[6]; /* diagnóstico: un bit por registro 0x000..0x2FE */
 +	uint8_t reply_wait;
+-	uint32_t n_beacon, n_probe, n_auth, n_assoc, n_data, n_other, n_reply, n_drop;
 +	uint16_t dhcp_ip_id;
+-	uint8_t data_diag_count;
 +	uint16_t us_frac;
+-	uint16_t data_fc[8], data_len[8], data_seq[8], data_eth[8], data_sport[8], data_dport[8];
 +	uint64_t seen_r[6], seen_w[6]; /* diagnóstico: un bit por registro 0x000..0x2FE */
+-	uint8_t data_hdr[8], data_ipproto[8], data_dhcp[8];
 +	uint32_t n_beacon, n_probe, n_auth, n_assoc, n_data, n_other, n_reply, n_drop;
+-	uint32_t data_xid[8];
 +	uint32_t n_dhcp_rx, n_dhcp_offer, n_dhcp_ack, n_dhcp_nak, n_dhcp_bad;
+-};
++	uint8_t data_diag_count;
++	uint16_t data_fc[8], data_len[8], data_seq[8], data_eth[8], data_sport[8], data_dport[8];
++	uint8_t data_hdr[8], data_ipproto[8], data_dhcp[8];
++	uint32_t data_xid[8];
++};
 diff --git a/src/core/wifi.c b/src/core/wifi.c
 --- a/src/core/wifi.c
 +++ b/src/core/wifi.c
-@@ -8,2 +8,189 @@
+@@ -1,9 +1,196 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ /* Inicialización local Wi-Fi, sin radio ni paquetes. GBATEK: DS Wifi I/O Map,
+  * Control, Baseband Chip y Unused Registers. Código propio desde la descripción
+  * del hardware. RAM, registros y BB permiten el diagnóstico de arranque de los
+  * juegos aunque no se conecten. No hay IRQ de recepción ni éxito de envío falso.
+  * BB/RF completan en el acto; no se modelan temporizadores ni el MAC inalámbrico.
+  */
  #include <string.h>
  #include "core/nds_priv.h"
 +static const uint8_t ap_mac[6];
@@ -213,96 +228,90 @@ diff --git a/src/core/wifi.c b/src/core/wifi.c
 +		ap_put16(udp + 6, 0xFFFFu);
 +	return frame_len;
 +}
-@@ -360,44 +360,69 @@
--static void ap_input(struct nds_wifi *w, const uint8_t *f, unsigned len)
--{
--	uint8_t *r = w->reply;
--	const unsigned type = (f[0] >> 2) & 3u, sub = f[0] >> 4;
--	unsigned n;
--
--	if (len < 24)
--		return;
--	if (type == 2) {
+@@ -277,47 +277,72 @@
+ /* Deja preparada la respuesta a una trama que la DS acaba de enviar. */
+ static void ap_input(struct nds_wifi *w, const uint8_t *f, unsigned len)
+ {
+ 	uint8_t *r = w->reply;
+ 	const unsigned type = (f[0] >> 2) & 3u, sub = f[0] >> 4;
+ 	unsigned n;
+ 
+ 	if (len < 24)
+ 		return;
+ 	if (type == 2) {
 -		w->n_data++;
--		data_diagnostic(w, f, len);
--		return;
--	}
--	if (type != 0 || (sub != 4 && memcmp(f + 16, ap_mac, 6))) { w->n_other++; return; }
--	memset(r, 0, sizeof w->reply);
--	memcpy(r + 4, f + 10, 6);
--	memcpy(r + 10, ap_mac, 6);
--	memcpy(r + 16, ap_mac, 6);
--	wr16le(r + 22, (uint16_t)(w->beacon_seq++ << 4));
--	if (sub == 4) { /* búsqueda: la baliza sin TIM */
--		w->n_probe++;
--		r[0] = 0x50;
--		memcpy(r + 24, beacon + 24, 19); /* tiempo, intervalo, capacidades, velocidades, canal */
--		memcpy(r + 43, beacon + sizeof beacon - 8, 8);
--		n = 51;
--	} else if (sub == 11 && len >= 30) { /* autenticación abierta */
--		w->n_auth++;
--		r[0] = 0xB0;
--		r[26] = 2;
--		n = 30;
--	} else if (sub == 0) { /* asociación */
--		static const uint8_t body[] = { 0x21,0x00, 0x00,0x00, 0x01,0xC0, 0x01,0x02,0x82,0x84 };
--
--		w->n_assoc++;
--		r[0] = 0x10;
--		memcpy(r + 24, body, sizeof body);
--		n = 24 + sizeof body;
--	} else {
--		w->n_other++;
--		return;
--	}
--	w->reply_len = (uint8_t)n;
--	w->reply_wait = 3;
--}
-+static void ap_input(struct nds_wifi *w, const uint8_t *f, unsigned len)
-+{
-+	uint8_t *r = w->reply;
-+	const unsigned type = (f[0] >> 2) & 3u, sub = f[0] >> 4;
-+	unsigned n;
-+
-+	if (len < 24)
-+		return;
-+	if (type == 2) {
 +		uint8_t client[6];
+-		data_diagnostic(w, f, len);
 +		const uint8_t *bootp;
+-		return;
 +		unsigned bootp_len, msg, reply_type = 0;
+-	}
 +		uint32_t requested_ip, server_id;
+-	if (type != 0 || (sub != 4 && memcmp(f + 16, ap_mac, 6))) { w->n_other++; return; }
 +		w->n_data++;
+-	memset(r, 0, sizeof w->reply);
 +		data_diagnostic(w, f, len);
+-	memcpy(r + 4, f + 10, 6);
 +		if (!ap_dhcp_request(w, f, len, client, &bootp, &bootp_len, &msg,
+-	memcpy(r + 10, ap_mac, 6);
 +				     &requested_ip, &server_id))
+-	memcpy(r + 16, ap_mac, 6);
 +			return;
+-	wr16le(r + 22, (uint16_t)(w->beacon_seq++ << 4));
 +		if (msg == 1u)
+-	if (sub == 4) { /* búsqueda: la baliza sin TIM */
 +			reply_type = 2u;
+-		w->n_probe++;
 +		else if (msg == 3u)
+-		r[0] = 0x50;
 +			reply_type = requested_ip && requested_ip != 0xC0A80002u ? 6u : 5u;
+-		memcpy(r + 24, beacon + 24, 19); /* tiempo, intervalo, capacidades, velocidades, canal */
 +		else
+-		memcpy(r + 43, beacon + sizeof beacon - 8, 8);
 +			return;
+-		n = 51;
 +		if (w->reply_len)
+-	} else if (sub == 11 && len >= 30) { /* autenticación abierta */
 +			return;
+-		w->n_auth++;
 +		n = ap_dhcp_reply(w, r, client, bootp, bootp_len, reply_type);
+-		r[0] = 0xB0;
 +		if (!n || n > sizeof w->reply) {
+-		r[26] = 2;
 +			w->n_dhcp_bad++;
+-		n = 30;
 +			return;
+-	} else if (sub == 0) { /* asociación */
 +		}
+-		static const uint8_t body[] = { 0x21,0x00, 0x00,0x00, 0x01,0xC0, 0x01,0x02,0x82,0x84 };
 +		w->reply_len = (uint16_t)n;
+-
 +		w->reply_wait = 3;
+-		w->n_assoc++;
 +		if (reply_type == 2u) w->n_dhcp_offer++;
+-		r[0] = 0x10;
 +		else if (reply_type == 5u) w->n_dhcp_ack++;
+-		memcpy(r + 24, body, sizeof body);
 +		else w->n_dhcp_nak++;
+-		n = 24 + sizeof body;
 +		return;
+-	} else {
 +	}
+-		w->n_other++;
 +	if (type != 0 || (sub != 4 && memcmp(f + 16, ap_mac, 6))) { w->n_other++; return; }
+-		return;
 +	memset(r, 0, sizeof w->reply);
+-	}
 +	memcpy(r + 4, f + 10, 6);
+-	w->reply_len = (uint8_t)n;
 +	memcpy(r + 10, ap_mac, 6);
+-	w->reply_wait = 3;
 +	memcpy(r + 16, ap_mac, 6);
+-}
 +	wr16le(r + 22, (uint16_t)(w->beacon_seq++ << 4));
+--- a/tests/phase1/nucleo/main.c
 +	if (sub == 4) { /* búsqueda: la baliza sin TIM */
+-/* Un envío pendiente por línea. LOC1, LOC2 y LOC3 son los bits 0, 2 y 3 de TXREQ. */
 +		w->n_probe++;
 +		r[0] = 0x50;
 +		memcpy(r + 24, beacon + 24, 19); /* tiempo, intervalo, capacidades, velocidades, canal */
@@ -327,16 +336,14 @@ diff --git a/src/core/wifi.c b/src/core/wifi.c
 +	w->reply_len = (uint16_t)n;
 +	w->reply_wait = 3;
 +	}
++++ b/tests/phase1/nucleo/main.c
++/* Un envío pendiente por línea. LOC1, LOC2 y LOC3 son los bits 0, 2 y 3 de TXREQ. */
 diff --git a/tests/phase1/nucleo/main.c b/tests/phase1/nucleo/main.c
 --- a/tests/phase1/nucleo/main.c
 +++ b/tests/phase1/nucleo/main.c
-@@ -3670,3 +3670,6 @@
--	salsads_log("wifi: balizas %u, busquedas %u, autenticaciones %u, asociaciones %u, datos %u, otras %u, respuestas %u, descartadas %u",
--		    (unsigned)w->n_beacon, (unsigned)w->n_probe, (unsigned)w->n_auth, (unsigned)w->n_assoc,
--		    (unsigned)w->n_data, (unsigned)w->n_other, (unsigned)w->n_reply, (unsigned)w->n_drop);
-+	salsads_log("wifi: balizas %u, busquedas %u, autenticaciones %u, asociaciones %u, datos %u, otras %u, respuestas %u, descartadas %u",
-+		    (unsigned)w->n_beacon, (unsigned)w->n_probe, (unsigned)w->n_auth, (unsigned)w->n_assoc,
-+		    (unsigned)w->n_data, (unsigned)w->n_other, (unsigned)w->n_reply, (unsigned)w->n_drop);
+@@ -3679,1 +3679,4 @@
+-	for (int wr = 0; wr < 2; wr++) {
 +	salsads_log("wifi: DHCP rx=%u offer=%u ack=%u nak=%u malformed=%u",
 +		    (unsigned)w->n_dhcp_rx, (unsigned)w->n_dhcp_offer, (unsigned)w->n_dhcp_ack,
 +		    (unsigned)w->n_dhcp_nak, (unsigned)w->n_dhcp_bad);
++	for (int wr = 0; wr < 2; wr++) {
