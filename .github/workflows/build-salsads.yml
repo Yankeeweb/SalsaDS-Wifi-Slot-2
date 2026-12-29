@@ -10,6 +10,7 @@ on:
       - "salsads-wifi-rx-fix-v1.patch"
       - "salsads-wifi-secuencia-ap-v1.patch"
       - "salsads-wifi-dhcp-diagnostico-v1.patch"
+      - "SalsaDS-WiFi-DHCP-Server-v1.patch"
       - "salsads-red.patch"
       - ".github/workflows/build-salsads.yml"
   workflow_dispatch:
@@ -66,6 +67,11 @@ jobs:
         run: |
           git -C salsads apply --check ../parche/salsads-wifi-dhcp-diagnostico-v1.patch
           git -C salsads apply ../parche/salsads-wifi-dhcp-diagnostico-v1.patch
+
+      - name: Implementar servidor DHCPv4 del SoftAP
+        run: |
+          git -C salsads apply --check ../parche/SalsaDS-WiFi-DHCP-Server-v1.patch
+          git -C salsads apply ../parche/SalsaDS-WiFi-DHCP-Server-v1.patch
 
       - name: Verificar y aplicar prueba HTTPS (sobre Wi-Fi paso 2)
         run: |
@@ -126,10 +132,21 @@ jobs:
           SALSADS_IMAGE: salsa64-curl:dev
         run: tools/build.sh -C tests/phase4/nucleo-jit pkg
 
+      - name: Renombrar entregables con versión y Run ID
+        run: |
+          mkdir -p artifacts
+          for f in salsads/build/salsads-nucleo-jit/*.pkg; do
+            case "$f" in
+              *.gnpdrm.pkg) cp "$f" "artifacts/SalsaDS-WiFi-DHCP-Server-v1-GNPDRM-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
+              *) cp "$f" "artifacts/SalsaDS-WiFi-DHCP-Server-v1-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
+            esac
+          done
+          test -n "$(find artifacts -maxdepth 1 -name '*.pkg' -print -quit)"
+
       - name: Publicar el PKG compilado
         uses: actions/upload-artifact@v4
         with:
-          name: salsads-slot2-wifi-https-dhcpdiag-v1-run-${{ github.run_id }}
-          path: salsads/build/salsads-nucleo-jit/*.pkg
+          name: SalsaDS-WiFi-DHCP-Server-v1-Paquete-Run-${{ github.run_id }}
+          path: artifacts/*.pkg
           if-no-files-found: error
           retention-days: 14
