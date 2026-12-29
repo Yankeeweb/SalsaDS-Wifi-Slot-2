@@ -149,7 +149,7 @@ Cambios incluidos:
 - Refleja More Fragments y el número de fragmento en los bits correspondientes del descriptor.
 - Rechaza tramas demasiado cortas antes de leer campos que no existen.
 
-**Estado de validación:** GitHub Actions run [#52562370715](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52562370715) ya pasó la aplicación de Slot-2, Wi-Fi paso 2, RX fix, secuencia SoftAP, diagnóstico DHCP y HTTPS. La compilación del entorno PolarSSL/libcurl seguía en curso al actualizar este README. No hay todavía resultado de compilación ni prueba de esta corrección en PS3.
+**Estado de validación:** GitHub Actions Run [#22 / 52569480529](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52569480529) completó correctamente la aplicación de Slot-2, Wi-Fi paso 2, RX fix, secuencia SoftAP, diagnóstico DHCP, servidor DHCPv4 y HTTPS. El código `src/core/wifi.c` compiló para PPU, se enlazó el ELF y se generaron/publicaron ambos PKG. No hay todavía prueba de esta corrección RX ni del servidor DHCP en PS3 con el nuevo paquete.
 
 ## 7. Próximos hitos
 
