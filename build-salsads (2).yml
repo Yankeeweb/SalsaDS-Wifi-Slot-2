@@ -1,0 +1,64 @@
+# Compila SalsaDS + slot 2 (fase 1) con el toolchain original del proyecto.
+name: SalsaDS slot2 PKG
+on:
+  workflow_dispatch:
+jobs:
+  pkg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: parche }
+      - uses: actions/checkout@v4
+        with: { repository: ricowp81/SalsaDS, ref: 93a2056c2ef6643ac1d93d58eb578cfaa51deeb0, path: salsads, fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: ricowp81/Salsa64, ref: 69b4d844df702a9f138bd8fe5689eda4f607e8b0, path: salsa64 }
+      - name: Aplicar el parche
+        run: git -C salsads apply ../parche/salsads-slot2-fase1.patch ../parche/salsads-wifi-paso2.patch ../parche/salsads-red.patch
+      - name: Recuperar el toolchain guardado
+        id: tc
+        uses: actions/cache@v4
+        with: { path: toolchain.tar, key: salsa64-toolchain-69b4d844df702a9f138bd8fe5689eda4f607e8b0 }
+      - name: Construir el toolchain (la primera vez, más de una hora)
+        if: steps.tc.outputs.cache-hit != 'true'
+        run: |
+          docker build -f salsa64/docker/Dockerfile -t salsa64-toolchain:dev salsa64
+          docker save -o toolchain.tar salsa64-toolchain:dev
+      - name: Cargar el toolchain guardado
+        if: steps.tc.outputs.cache-hit == 'true'
+        run: docker load -i toolchain.tar
+      - name: Certificados para HTTPS
+        run: |
+          curl -fL --retry 3 https://raw.githubusercontent.com/certifi/python-certifi/bf6a4859116b0cba96673893e394298bbe529b1f/certifi/cacert.pem -o cacert.pem
+          python3 - <<'PY'
+          d = open("cacert.pem", "rb").read()
+          open("salsads/src/platform/ps3/ca_bundle.h", "w").write(
+              "#include <stddef.h>\nstatic const unsigned char ca_bundle[] = {\n"
+              + ",\n".join(",".join(map(str, d[i:i + 24])) for i in range(0, len(d), 24))
+              + "\n};\nstatic const size_t ca_bundle_len = sizeof ca_bundle;\n")
+          PY
+      - name: Agregar libcurl y PolarSSL al toolchain
+        run: |
+          mkdir curlimg
+          cat > curlimg/Dockerfile <<'DOCKER'
+          FROM salsa64-toolchain:dev
+          RUN apt-get update && apt-get install -y --no-install-recommends autoconf automake bison bzip2 flex libtool libtool-bin patch pkg-config wget xz-utils
+          RUN git clone https://github.com/bucanero/ps3libraries.git /tmp/libs \
+           && git -C /tmp/libs checkout 74095b14f6327420787ca2f7fe95b0c58c835cc4 \
+           && cd /tmp/libs/scripts \
+           && sed -i 's|http://curl.haxx.se/download/|https://curl.se/download/|' 016-libcurl-7.64.1.sh \
+           && bash -ex 015-polarssl-1.3.9.sh \
+           && bash -ex 016-libcurl-7.64.1.sh \
+           && test -f "$PS3DEV/portlibs/ppu/lib/libcurl.a"
+          DOCKER
+          docker build -t salsa64-curl:dev curlimg
+      - name: Compilar el PKG
+        working-directory: salsads
+        env:
+          SALSADS_BASE: salsa64-curl:dev
+        run: tools/build.sh -C tests/phase4/nucleo-jit pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salsads-slot2-pkg
+          path: salsads/build/salsads-nucleo-jit/*.pkg
+          if-no-files-found: error

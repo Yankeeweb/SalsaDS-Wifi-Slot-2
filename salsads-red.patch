@@ -1,0 +1,182 @@
+diff --git a/src/platform/ps3/nettest.c b/src/platform/ps3/nettest.c
+new file mode 100644
+index 0000000..dd12543
+--- /dev/null
++++ b/src/platform/ps3/nettest.c
+@@ -0,0 +1,114 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Prueba de red de la PS3: DNS + TCP + TLS con libcurl/PolarSSL, adaptada de la prueba de portadas de mGBA-to-PS3.
++ * No tiene relación con el wifi emulado de la DS. La red ya la inicializa platform/ps3/log.c (netInitialize).
++ */
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <curl/curl.h>
++
++#include "ca_bundle.h" /* lo genera el workflow: ca_bundle[] y ca_bundle_len */
++#include "platform/ps3/log.h"
++#include "platform/ps3/nettest.h"
++
++#ifndef NETTEST_DIR
++#define NETTEST_DIR "/dev_hdd0/salsads"
++#endif
++#define MARKER NETTEST_DIR "/prueba-red.txt"
++#define COVERS NETTEST_DIR "/covers"
++#define IMAGE COVERS "/soulsilver.png"
++#define CA_FILE COVERS "/cacert.pem"
++#define URL "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/" \
++	"8f6d7d7f04257e160a093489a3958f1d768c560c/Named_Boxarts/" \
++	"Pokemon%20-%20Edicion%20Plata%20SoulSilver%20(Spain).png"
++#define EXPECTED 326655L
++
++static size_t sink(char *p, size_t size, size_t n, void *f)
++{
++	return fwrite(p, 1, size * n, f);
++}
++
++static int write_ca(void)
++{
++	FILE *f = fopen(CA_FILE, "wb");
++	int ok;
++
++	if (!f)
++		return 0;
++	ok = fwrite(ca_bundle, 1, ca_bundle_len, f) == ca_bundle_len;
++	return fclose(f) == 0 && ok;
++}
++
++static void download(CURL *c)
++{
++	char error[CURL_ERROR_SIZE] = "", *ip = NULL;
++	long status = 0, bytes = -1;
++	unsigned char sig[8] = {0};
++	FILE *f = fopen(IMAGE ".part", "wb");
++	CURLcode r;
++
++	if (!f) {
++		salsads_log("red: FALLO no pude crear " IMAGE ".part");
++		return;
++	}
++	curl_easy_setopt(c, CURLOPT_URL, URL);
++	curl_easy_setopt(c, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
++	curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 25L);
++	curl_easy_setopt(c, CURLOPT_TIMEOUT, 90L);
++	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
++	curl_easy_setopt(c, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
++	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
++	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
++	curl_easy_setopt(c, CURLOPT_CAINFO, CA_FILE);
++	curl_easy_setopt(c, CURLOPT_ERRORBUFFER, error);
++	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, sink);
++	curl_easy_setopt(c, CURLOPT_WRITEDATA, f);
++	r = curl_easy_perform(c);
++	curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
++	curl_easy_getinfo(c, CURLINFO_PRIMARY_IP, &ip);
++	salsads_log("red: curl %d (%s %s), HTTP %ld, servidor %s", (int)r, curl_easy_strerror(r), error, status,
++		    ip && ip[0] ? ip : "sin conexión");
++	if (fclose(f) == 0 && r == CURLE_OK && status == 200 && (f = fopen(IMAGE ".part", "rb")) != NULL) {
++		if (fread(sig, 1, 8, f) == 8 && fseek(f, 0, SEEK_END) == 0)
++			bytes = ftell(f);
++		fclose(f);
++	}
++	if (bytes == EXPECTED && !memcmp(sig, "\x89PNG\r\n\x1a\n", 8)) {
++		remove(IMAGE);
++		if (rename(IMAGE ".part", IMAGE) == 0) {
++			salsads_log("red: OK, portada guardada en " IMAGE " (%ld bytes)", bytes);
++			return;
++		}
++	}
++	remove(IMAGE ".part");
++	salsads_log("red: FALLO la descarga (%ld bytes, se esperaban %ld)", bytes, EXPECTED);
++}
++
++void salsads_prueba_red(void)
++{
++	FILE *f = fopen(MARKER, "rb");
++	CURL *c;
++
++	if (!f)
++		return;
++	fclose(f);
++	mkdir(COVERS, 0777);
++	salsads_log("red: prueba de descarga HTTPS");
++	if (!write_ca()) {
++		salsads_log("red: FALLO no pude escribir " CA_FILE);
++		return;
++	}
++	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
++		salsads_log("red: FALLO curl_global_init");
++		return;
++	}
++	c = curl_easy_init();
++	if (c) {
++		download(c);
++		curl_easy_cleanup(c);
++	} else {
++		salsads_log("red: FALLO curl_easy_init");
++	}
++	curl_global_cleanup();
++}
+diff --git a/src/platform/ps3/nettest.h b/src/platform/ps3/nettest.h
+new file mode 100644
+index 0000000..ff0a143
+--- /dev/null
++++ b/src/platform/ps3/nettest.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef SALSADS_NETTEST_H
++#define SALSADS_NETTEST_H
++
++/* Si existe prueba-red.txt, descarga por HTTPS la portada de SoulSilver y anota cada paso en el log. */
++void salsads_prueba_red(void);
++
++#endif
+diff --git a/tests/phase1/nucleo/main.c b/tests/phase1/nucleo/main.c
+index 0ee6560..e96eef9 100644
+--- a/tests/phase1/nucleo/main.c
++++ b/tests/phase1/nucleo/main.c
+@@ -82,6 +82,9 @@
+ #include "platform/ps3/audio_out.h"
+ #include "platform/ps3/autotest.h"
+ #include "platform/ps3/log.h"
++#ifdef SALSADS_RED
++#include "platform/ps3/nettest.h"
++#endif
+ #include "rsxkit/rsxkit.h"
+ #ifdef NUCLEO_RSX
+ #include "platform/ps3/rsx3d/rsx3d.h"
+@@ -3734,6 +3737,9 @@ int main(void)
+ 
+ 	snprintf(banner, sizeof banner, "nucleo %s (%s, %s)", NUCLEO_VERSION, NUCLEO_TITLE, NUCLEO_APPID);
+ 	salsads_log_init_banner("nucleo", banner);
++#ifdef SALSADS_RED
++	salsads_prueba_red();
++#endif
+ 	autotest = salsads_autotest();
+ 	if (autotest) {
+ 		FILE *ff = fopen(SALSADS_DATA_DIR "/frames.txt", "r");
+diff --git a/tests/phase4/nucleo-jit/Makefile b/tests/phase4/nucleo-jit/Makefile
+index eb6485f..c59369d 100644
+--- a/tests/phase4/nucleo-jit/Makefile
++++ b/tests/phase4/nucleo-jit/Makefile
+@@ -5,10 +5,10 @@ PROGRAM := salsads-nucleo-jit
+ TITLE   := SalsaDS
+ APPID   := SLDS00009
+ SRCS    := ../../phase1/nucleo/main.c ../../phase0/jit-arm/rec_cache.c
+-COMMON  := src/platform/ps3/log.c src/platform/ps3/audio_out.c src/audio/stretch.c src/audio/wavrec.c src/frontend/dspad.c src/frontend/layout.c src/frontend/fwstore.c \
++COMMON  := src/platform/ps3/log.c src/platform/ps3/nettest.c src/platform/ps3/audio_out.c src/audio/stretch.c src/audio/wavrec.c src/frontend/dspad.c src/frontend/layout.c src/frontend/fwstore.c \
+            src/jit/arec.c src/jit/arec_dec.c src/jit/arec_emit.c \
+            $(patsubst $(abspath ../../..)/%,%,$(wildcard $(abspath ../../..)/src/core/*.c $(abspath ../../..)/src/bios/*.c $(abspath ../../..)/src/cpu/*.c $(abspath ../../..)/src/gpu2d/gpu2d_ref.c $(abspath ../../..)/src/gpu2d/gpu2d_compose.c $(abspath ../../..)/src/gpu3d/gx.c $(abspath ../../..)/src/gpu3d/gx_exec.c $(abspath ../../..)/src/gpu3d/gx_selftest.c $(abspath ../../..)/src/gpu3d/r3d_ref.c $(abspath ../../..)/src/gpu3d/r3d_core.c $(abspath ../../..)/src/gpu3d/r3d_scene.c $(abspath ../../..)/src/audio/snd_mix.c))
+-LIBS    := -lrsx -lgcm_sys -lio -lsysutil -lnet -lsysmodule -lrt -llv2 -laudio -lm
++LIBS    := -L$(PS3DEV)/portlibs/ppu/lib -lcurl -lpolarssl -lz -lrsx -lgcm_sys -lio -lsysutil -lnet -lsysmodule -lrt -llv2 -laudio -lm
+ RSXKIT  := 1
+ SPUKIT  := 1
+ 
+@@ -46,3 +46,6 @@ ICON0 := $(abspath ../../../assets/ps3/ICON0.PNG)
+ PIC1  := $(abspath ../../../assets/ps3/PIC1.PNG)
+ 
+ include ../../../mk/ps3.mk
++
++# Prueba de red (libcurl + PolarSSL de ps3libraries)
++PPU_CFLAGS += -DSALSADS_RED -I$(PS3DEV)/portlibs/ppu/include
