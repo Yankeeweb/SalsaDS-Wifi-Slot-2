@@ -2,7 +2,7 @@
 
 Proyecto experimental de integración para **SalsaDS en PlayStation 3**. Reúne tres líneas de trabajo: emulación de cartucho GBA en Slot-2, un punto de acceso Wi-Fi (SoftAP) para los juegos DS y una ruta de red propia de la aplicación para descargas HTTPS.
 
-> **Estado general (29 de diciembre de 2026):** el PKG combinado con servidor DHCPv4 experimental v2 se compiló correctamente en GitHub Actions Run #27 (52626344211). DHCP v2 ya aplica broadcast BOOTP y añade contadores de entrega RX diferenciados. **Todavía falta probar en consola que la DS reciba/acepte Offer y complete Discover→Offer→Request→ACK.** El código ahora procesa DHCP Discover/Request y construye Offer/ACK/NAK; **todavía no hay prueba en consola de que la DS reciba la respuesta ni de que complete la asignación IP**. La evidencia física previa con Pokémon SoulSilver confirma balizas, autenticación/asociación observadas y solicitudes DHCP Discover recibidas por el SoftAP. La persistencia de MAC está comprobada. Slot-2 está integrado en el build, pero su compatibilidad funcional con juegos DS aún requiere pruebas específicas.
+> **Estado general (29 de diciembre de 2026):** el PKG combinado con servidor DHCPv4 experimental v2.1 se compiló correctamente en GitHub Actions Run #30 (52627409238). DHCP v2.1 aplica broadcast BOOTP, añade contadores de entrega RX diferenciados y usa un nombre de log único por Run ID. **Todavía falta probar en consola que la DS reciba/acepte Offer y complete Discover→Offer→Request→ACK.** El código ahora procesa DHCP Discover/Request y construye Offer/ACK/NAK; **todavía no hay prueba en consola de que la DS reciba la respuesta ni de que complete la asignación IP**. La evidencia física previa con Pokémon SoulSilver confirma balizas, autenticación/asociación observadas y solicitudes DHCP Discover recibidas por el SoftAP. La persistencia de MAC está comprobada. Slot-2 está integrado en el build, pero su compatibilidad funcional con juegos DS aún requiere pruebas específicas.
 
 ## Estado por componente
 
@@ -124,16 +124,16 @@ Orden de aplicación:
 5. Ruta HTTPS: `salsads-red.patch`.
 6. Compilación del PKG de `tests/phase4/nucleo-jit`.
 
-### Última compilación: servidor DHCPv4 v2 (Run #27)
+### Última compilación: servidor DHCPv4 v2.1 (Run #30)
 
-- [GitHub Actions Run #27](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52626344211).
+- [GitHub Actions Run #30](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52627409238).
 - Resultado: **success**, 29 de diciembre de 2026.
-- Commit: `6bc99c07fcf1f3a447fe13065487200cc8d21d40`.
-- Artefacto: `SalsaDS-WiFi-DHCP-Server-v2-Paquete-Run-52626344211` (ID `18189511279`).
-- ZIP SHA-256: `d3a1b88a2bd70977c4c1ef5d00a6865a75408e1a87425781b4a7257635316277`.
+- Commit: `dbb8f120cdd59f1f78c1cedfbef16d1741e03c20`.
+- Artefacto: `SalsaDS-WiFi-DHCP-Server-v2.1-Paquete-Run-52627409238` (ID `18189384271`).
+- ZIP SHA-256: `5743ea440f38fddc19b886f9c2f1f20a3836a378c922dd0aabba134d3be16d51`.
 - Incluye PKG estándar y variante GNPDRM, ambos con Title ID `UP0001-SLDS00009`.
-- PKG estándar SHA-256: `4886e0c64f621c11b1247119727533d4e998c54140a10e417d8f0e23b6d0e504`.
-- PKG GNPDRM SHA-256: `4d218b1c4859e919019d24fdae7283d1051b8414edb5e04d13355df6b95d14af`.
+- PKG estándar SHA-256: `44f74f135b7ffbc6ace5dbc79b19e230859f55d84e0d58833131ad8c54937c7d`.
+- PKG GNPDRM SHA-256: `5b585e702baddc61a97d45242f81a8de47f79369a1bd5687927e6a2f192f3218`.
 
 La compilación confirmó la aplicación de todos los parches, la compilación PPU de `src/core/wifi.c`, el enlace ELF, la generación de PKG y la publicación de los dos archivos. No confirma DHCP funcional en hardware. Los artefactos y logs de cada prueba deben conservar nombres únicos con versión/objetivo y Run ID.
 
@@ -158,6 +158,7 @@ Cambios incluidos:
 - [x] Integrar servidor DHCPv4 v1 y compilar PKG estándar/GNPDRM (Run #22).
 - [x] Integrar broadcast BOOTP y diagnóstico diferenciado de entrega RX (DHCP v2).
 - [x] Compilar PKG estándar/GNPDRM DHCP v2 (Run #27).
+- [x] Compilar DHCP v2.1 con log único por Run ID (Run #30).
 - [ ] Instalar y probar el PKG DHCP v2 en PS3 con Pokémon SoulSilver.
 - [ ] Confirmar el ciclo `Discover → Offer → Request → ACK` y que el juego obtenga IP; si se detiene, diagnosticar el punto exacto con los contadores v2.
 - [ ] Confirmar que el juego obtiene IP y avanza más allá del error 52000.
@@ -208,3 +209,22 @@ Los contadores `offer`, `ack` y `nak` siguen indicando respuestas DHCP construid
 - PKG GNPDRM: `SalsaDS-WiFi-DHCP-Server-v2-GNPDRM-PS3-Run-52626344211.pkg` — SHA-256 `4d218b1c4859e919019d24fdae7283d1051b8414edb5e04d13355df6b95d14af`.
 - ZIP SHA-256 `d3a1b88a2bd70977c4c1ef5d00a6865a75408e1a87425781b4a7257635316277`.
 - Instalar primero el PKG estándar. La compilación no confirma la recepción de Offer ni la asignación IP en la DS.
+
+
+## 11. DHCPv4 v2.1: log único por ejecución (Run 52627409238)
+
+La versión v2.1 conserva los cambios de DHCP v2 y corrige el nombre del log de ejecución. En lugar de reutilizar `nucleo.log`, el ejecutable genera un nombre que incorpora el Run ID de GitHub Actions:
+
+`/dev_hdd0/salsads/dhcpv2-52627409238.log`
+
+El cambio se aplica en `tests/phase1/nucleo/main.c` mediante el aplicador `SalsaDS-WiFi-DHCP-Server-v2-apply.py`, después de aplicar el parche HTTPS para no romper su contexto. El workflow completó todos los pasos con éxito.
+
+Entregables verificados:
+
+- [ZIP del Run #30](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52627409238/artifacts/18189384271).
+- Archivo: `SalsaDS-WiFi-DHCP-Server-v2.1-PS3-Run-52627409238.pkg` — SHA-256 `44f74f135b7ffbc6ace5dbc79b19e230859f55d84e0d58833131ad8c54937c7d`.
+- Archivo: `SalsaDS-WiFi-DHCP-Server-v2.1-GNPDRM-PS3-Run-52627409238.pkg` — SHA-256 `5b585e702baddc61a97d45242f81a8de47f79369a1bd5687927e6a2f192f3218`.
+- ZIP SHA-256 `5743ea440f38fddc19b886f9c2f1f20a3836a378c922dd0aabba134d3be16d51`.
+- Ambos PKG tienen cabecera válida y Title ID `UP0001-SLDS00009`.
+
+**Validación:** compilación y estructura de paquetes verificadas; todavía no probado en PS3/DS. Instalar el PKG estándar y recuperar el log `dhcpv2-52627409238.log` después de la prueba.
