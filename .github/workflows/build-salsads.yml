@@ -2,6 +2,12 @@
 name: SalsaDS Slot-2 + Wi-Fi SoftAP PKG
 
 "on":
+  push:
+    branches: [main]
+    paths:
+      - "salsads-slot2-fase1.patch"
+      - "salsads-wifi-paso2.patch"
+      - ".github/workflows/build-salsads.yml"
   workflow_dispatch:
 
 permissions:
@@ -32,14 +38,14 @@ jobs:
           ref: 69b4d844df702a9f138bd8fe5689eda4f607e8b0
           path: salsa64
 
-      - name: Verificar ambos parches
+      - name: Verificar y aplicar Slot-2
         run: |
           git -C salsads apply --check ../parche/salsads-slot2-fase1.patch
-          git -C salsads apply --check ../parche/salsads-wifi-paso2.patch
-
-      - name: Aplicar Slot-2 y Wi-Fi paso 2
-        run: |
           git -C salsads apply ../parche/salsads-slot2-fase1.patch
+
+      - name: Verificar y aplicar Wi-Fi paso 2 (sobre Slot-2)
+        run: |
+          git -C salsads apply --check ../parche/salsads-wifi-paso2.patch
           git -C salsads apply ../parche/salsads-wifi-paso2.patch
 
       - name: Recuperar el toolchain guardado
