@@ -2,7 +2,7 @@
 
 Proyecto experimental de integración para **SalsaDS en PlayStation 3**. Reúne tres líneas de trabajo: emulación de cartucho GBA en Slot-2, un punto de acceso Wi-Fi (SoftAP) para los juegos DS y una ruta de red propia de la aplicación para descargas HTTPS.
 
-> **Estado general (29 de diciembre de 2026):** el PKG combinado con servidor DHCPv4 experimental se compiló correctamente en GitHub Actions Run #22 (52569480529). El código ahora procesa DHCP Discover/Request y construye Offer/ACK/NAK; **todavía no hay prueba en consola de que la DS reciba la respuesta ni de que complete la asignación IP**. La evidencia física previa con Pokémon SoulSilver confirma balizas, autenticación/asociación observadas y solicitudes DHCP Discover recibidas por el SoftAP. La persistencia de MAC está comprobada. Slot-2 está integrado en el build, pero su compatibilidad funcional con juegos DS aún requiere pruebas específicas.
+> **Estado general (29 de diciembre de 2026):** el PKG combinado con servidor DHCPv4 experimental v2 se compiló correctamente en GitHub Actions Run #27 (52626344211). DHCP v2 ya aplica broadcast BOOTP y añade contadores de entrega RX diferenciados. **Todavía falta probar en consola que la DS reciba/acepte Offer y complete Discover→Offer→Request→ACK.** El código ahora procesa DHCP Discover/Request y construye Offer/ACK/NAK; **todavía no hay prueba en consola de que la DS reciba la respuesta ni de que complete la asignación IP**. La evidencia física previa con Pokémon SoulSilver confirma balizas, autenticación/asociación observadas y solicitudes DHCP Discover recibidas por el SoftAP. La persistencia de MAC está comprobada. Slot-2 está integrado en el build, pero su compatibilidad funcional con juegos DS aún requiere pruebas específicas.
 
 ## Estado por componente
 
@@ -124,16 +124,16 @@ Orden de aplicación:
 5. Ruta HTTPS: `salsads-red.patch`.
 6. Compilación del PKG de `tests/phase4/nucleo-jit`.
 
-### Última compilación: servidor DHCPv4 v1
+### Última compilación: servidor DHCPv4 v2 (Run #27)
 
-- [GitHub Actions Run #22](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52569480529).
+- [GitHub Actions Run #27](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52626344211).
 - Resultado: **success**, 29 de diciembre de 2026.
-- Commit: `b2e4d759d2c879a61590546ef4ad8fb9490fb2af`.
-- Artefacto: `SalsaDS-WiFi-DHCP-Server-v1-Paquete-Run-52569480529` (ID `18164379848`).
-- ZIP SHA-256: `3f2d6b8b6c4a18a98a8564ec1c4f6a6f2d7f12df5181374b28c345b301be0ef0`.
+- Commit: `6bc99c07fcf1f3a447fe13065487200cc8d21d40`.
+- Artefacto: `SalsaDS-WiFi-DHCP-Server-v2-Paquete-Run-52626344211` (ID `18189511279`).
+- ZIP SHA-256: `d3a1b88a2bd70977c4c1ef5d00a6865a75408e1a87425781b4a7257635316277`.
 - Incluye PKG estándar y variante GNPDRM, ambos con Title ID `UP0001-SLDS00009`.
-- PKG estándar SHA-256: `217639f935c5c67eeee00abc8c3681f18b5e2474dd8a3e730923162b33501c8e`.
-- PKG GNPDRM SHA-256: `c54a2d9a681d02823bcf9b271ac527871c682e8ec3383812b0158dafebc1e86c`.
+- PKG estándar SHA-256: `4886e0c64f621c11b1247119727533d4e998c54140a10e417d8f0e23b6d0e504`.
+- PKG GNPDRM SHA-256: `4d218b1c4859e919019d24fdae7283d1051b8414edb5e04d13355df6b95d14af`.
 
 La compilación confirmó la aplicación de todos los parches, la compilación PPU de `src/core/wifi.c`, el enlace ELF, la generación de PKG y la publicación de los dos archivos. No confirma DHCP funcional en hardware. Los artefactos y logs de cada prueba deben conservar nombres únicos con versión/objetivo y Run ID.
 
@@ -154,11 +154,12 @@ Cambios incluidos:
 ## 7. Próximos hitos
 
 - [x] Compilar el PKG con diagnóstico DHCP v1.
-- [x] Probar en PS3 con Pokémon SoulSilver.
-- [x] Confirmar que el juego emite DHCP Discover y que las tramas llegan al SoftAP.
-- [x] Integrar servidor DHCPv4 experimental y compilar los PKG estándar/GNPDRM (Run #22).
-- [ ] Instalar y probar el PKG DHCP v1 en PS3 con Pokémon SoulSilver.
-- [ ] Confirmar en el log `offer>0` y luego `ack>0`; si no ocurre, diagnosticar parser, cola RX/TX y descriptor.
+- [x] Observar en la prueba anterior de SoulSilver solicitudes DHCP Discover recibidas por SoftAP.
+- [x] Integrar servidor DHCPv4 v1 y compilar PKG estándar/GNPDRM (Run #22).
+- [x] Integrar broadcast BOOTP y diagnóstico diferenciado de entrega RX (DHCP v2).
+- [x] Compilar PKG estándar/GNPDRM DHCP v2 (Run #27).
+- [ ] Instalar y probar el PKG DHCP v2 en PS3 con Pokémon SoulSilver.
+- [ ] Confirmar el ciclo `Discover → Offer → Request → ACK` y que el juego obtenga IP; si se detiene, diagnosticar el punto exacto con los contadores v2.
 - [ ] Confirmar que el juego obtiene IP y avanza más allá del error 52000.
 - [ ] Implementar/validar ARP, DNS y la conectividad posterior; DHCP por sí solo no da Internet.
 
@@ -172,7 +173,7 @@ Cambios incluidos:
 
 Es un desarrollo experimental. Mantener copias de PKG y partidas antes de instalar builds nuevos. Distinguir siempre entre pruebas unitarias de PC, compilación de Actions y resultados observados en PS3. No declarar DHCP, Internet DS o compatibilidad Slot-2 basándose únicamente en que el PKG compile o el SoftAP sea visible.
 
-## 8. Entregables DHCPv4 v1 (Run 52569480529)
+## 8. Entregables DHCPv4 v1 (Run 52569480529; histórico)
 
 - [PKG estándar para PS3](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52569480529/artifacts/18164379848).
 - [Variante GNPDRM](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52569480529/artifacts/18164379848) (mismo artefacto ZIP).
@@ -197,4 +198,13 @@ Cambios preparados:
 
 Los contadores `offer`, `ack` y `nak` siguen indicando respuestas DHCP construidas; los nuevos contadores `DHCP reply rx_enqueued/rx_drop/rx_disabled` permiten observar el siguiente tramo. La clasificación como `rx_enqueued` significa que la función de recepción no reportó descarte y avanzó por su ruta de inserción; no demuestra por sí sola que el juego haya aceptado el paquete.
 
-**Estado:** los cambios y el paso de workflow están subidos a GitHub, pero esta versión todavía no se compiló ni se probó en PS3. No instalar un PKG v2 hasta que exista un artefacto de una ejecución satisfactoria. El siguiente paso es ejecutar manualmente el workflow y revisar la aplicación exacta del script antes de probar SoulSilver.
+**Estado:** aplicado correctamente y compilado en GitHub Actions Run [#27](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52626344211). El paso DHCP v2 y los pasos posteriores de HTTPS, compilación PPU, generación de PKG y publicación del artefacto terminaron con `success`. Se descargó el ZIP y se verificaron su SHA-256, los dos archivos PKG, su cabecera PKG y el Title ID `UP0001-SLDS00009`. **No está probado todavía en PS3/DS.** El siguiente paso es instalar el PKG estándar v2 y observar los contadores DHCP v2 durante una conexión de SoulSilver.
+
+
+## 10. Entregables DHCPv4 v2 (Run 52626344211)
+
+- [ZIP de PKG estándar y GNPDRM](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52626344211/artifacts/18189511279).
+- PKG estándar: `SalsaDS-WiFi-DHCP-Server-v2-PS3-Run-52626344211.pkg` — SHA-256 `4886e0c64f621c11b1247119727533d4e998c54140a10e417d8f0e23b6d0e504`.
+- PKG GNPDRM: `SalsaDS-WiFi-DHCP-Server-v2-GNPDRM-PS3-Run-52626344211.pkg` — SHA-256 `4d218b1c4859e919019d24fdae7283d1051b8414edb5e04d13355df6b95d14af`.
+- ZIP SHA-256 `d3a1b88a2bd70977c4c1ef5d00a6865a75408e1a87425781b4a7257635316277`.
+- Instalar primero el PKG estándar. La compilación no confirma la recepción de Offer ni la asignación IP en la DS.
