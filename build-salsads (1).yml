@@ -1,0 +1,37 @@
+# Compila SalsaDS + slot 2 (fase 1) con el toolchain original del proyecto.
+name: SalsaDS slot2 PKG
+on:
+  workflow_dispatch:
+jobs:
+  pkg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: parche }
+      - uses: actions/checkout@v4
+        with: { repository: ricowp81/SalsaDS, ref: 93a2056c2ef6643ac1d93d58eb578cfaa51deeb0, path: salsads, fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: ricowp81/Salsa64, ref: 69b4d844df702a9f138bd8fe5689eda4f607e8b0, path: salsa64 }
+      - name: Aplicar el parche
+        run: git -C salsads apply ../parche/salsads-slot2-fase1.patch ../parche/salsads-wifi-paso2.patch
+      - name: Recuperar el toolchain guardado
+        id: tc
+        uses: actions/cache@v4
+        with: { path: toolchain.tar, key: salsa64-toolchain-69b4d844df702a9f138bd8fe5689eda4f607e8b0 }
+      - name: Construir el toolchain (la primera vez, más de una hora)
+        if: steps.tc.outputs.cache-hit != 'true'
+        run: |
+          docker build -f salsa64/docker/Dockerfile -t salsa64-toolchain:dev salsa64
+          docker save -o toolchain.tar salsa64-toolchain:dev
+      - name: Cargar el toolchain guardado
+        if: steps.tc.outputs.cache-hit == 'true'
+        run: docker load -i toolchain.tar
+      - name: Compilar el PKG
+        working-directory: salsads
+        run: tools/build.sh -C tests/phase4/nucleo-jit pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salsads-slot2-pkg
+          path: salsads/build/salsads-nucleo-jit/*.pkg
+          if-no-files-found: error
