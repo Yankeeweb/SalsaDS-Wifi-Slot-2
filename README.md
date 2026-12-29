@@ -2,14 +2,14 @@
 
 Proyecto experimental de integración para **SalsaDS en PlayStation 3**. Reúne tres líneas de trabajo: emulación de cartucho GBA en Slot-2, un punto de acceso Wi-Fi (SoftAP) para los juegos DS y una ruta de red propia de la aplicación para descargas HTTPS.
 
-> **Estado general (29 de diciembre de 2026):** el PKG combinado con diagnóstico DHCP se compiló correctamente en GitHub Actions #12 y ya fue probado en una PS3 con Pokémon SoulSilver. La consola emulada detecta el SoftAP, completa el intercambio observado de autenticación/asociación y envía solicitudes DHCP Discover reales. **El SoftAP todavía no responde con DHCP Offer: no hay asignación IP, DNS ni acceso a Internet DS confirmado.** La persistencia de MAC está comprobada. Slot-2 está integrado en el build, pero su compatibilidad funcional con juegos DS aún requiere pruebas específicas.
+> **Estado general (29 de diciembre de 2026):** el PKG combinado con servidor DHCPv4 experimental se compiló correctamente en GitHub Actions Run #22 (52569480529). El código ahora procesa DHCP Discover/Request y construye Offer/ACK/NAK; **todavía no hay prueba en consola de que la DS reciba la respuesta ni de que complete la asignación IP**. La evidencia física previa con Pokémon SoulSilver confirma balizas, autenticación/asociación observadas y solicitudes DHCP Discover recibidas por el SoftAP. La persistencia de MAC está comprobada. Slot-2 está integrado en el build, pero su compatibilidad funcional con juegos DS aún requiere pruebas específicas.
 
 ## Estado por componente
 
 | Componente | Implementado / observado | Pendiente |
 |---|---|---|
 | Slot-2 GBA | Parche integrado; ROM de solo lectura y selector de ROM | Validar detección/lectura en juegos DS; SRAM/Flash/EEPROM, guardado GBA y RTC |
-| Wi-Fi SoftAP | Balizas; autenticación/asociación observadas en PS3; el cliente SoulSilver envía DHCP Discover | Responder DHCP, asignar IP y probar DNS/Internet |
+| Wi-Fi SoftAP | Balizas; autenticación/asociación observadas en PS3; cliente SoulSilver envía DHCP Discover; servidor DHCPv4 compila y genera Offer/ACK/NAK | Validar recepción real Offer/Request/ACK en DS; después DNS/Internet |
 | Firmware DS persistente | MAC generada y persistida; firmware propio | Auditar recuperación ante corrupción y validar otros campos |
 | HTTPS de la aplicación | Descarga HTTPS desde PS3: HTTP 200, 326.655 bytes | Corregir/verificar fuente de entropía TLS; ruta independiente del Wi-Fi DS |
 | Compilación | GitHub Actions #12: build y publicación de PKG correctos | Validación funcional de cada componente en hardware |
@@ -74,13 +74,22 @@ Interpretación:
 - Los ocho XID son distintos; no son ocho mensajes con el mismo identificador de transacción.
 - No aparece ninguna trama `67>68`, DHCP Offer (2), Request (3), ACK (5) ni NAK (6).
 
-**Conclusión:** el cliente DS sí está generando solicitudes DHCP válidas y el SoftAP las recibe y reconoce. El siguiente bloqueo está del lado del punto de acceso: falta implementar el tratamiento de esas tramas y generar una respuesta DHCP Offer adecuada. Todavía no hay prueba de que el juego haya recibido una IP.
+**Conclusión de la prueba anterior:** el cliente DS genera solicitudes DHCP Discover y el SoftAP las recibe y reconoce. Ese diagnóstico motivó el servidor DHCPv4 incorporado en la versión actual. Todavía no hay prueba física de que la DS haya recibido un Offer o una IP.
 
 ### Hallazgo importante en el código actual
 
-En el código introducido por `salsads-wifi-paso2.patch`, `ap_input()` contiene esta ruta para tramas 802.11 de datos: incrementa `n_data` y retorna inmediatamente. Por lo tanto, el SoftAP **no procesa el contenido de las tramas de datos ni implementa un servidor DHCP**. El parche de diagnóstico agrega observación de metadatos, pero deliberadamente no cambia ese comportamiento.
+El servidor DHCPv4 experimental se añadió mediante `SalsaDS-WiFi-DHCP-Server-v1.patch`, aplicado por `SalsaDS-WiFi-DHCP-Server-v1-apply.py` después de los parches de RX, secuencia y diagnóstico. `ap_input()` ya no descarta sin inspección las tramas de datos: intenta reconocer solicitudes DHCP cliente→servidor y prepara una respuesta pendiente.
 
-Antes de implementar DHCP hay que validar la ruta RX que entrega las respuestas del AP a la DS. Se añadió un parche específico para corregir la clasificación de tramas y la selección del BSSID; después de compilarlo, la primera prueba en SoulSilver debe comprobar que una trama de datos `FromDS` llega con el descriptor RX esperado. Solo entonces conviene implementar DHCP Offer y comprobar Discover → Offer → Request → ACK. No se debe declarar conectividad hasta observarla en el log y en el juego.
+Parámetros de la implementación v1:
+
+- Servidor y gateway: `192.168.0.1`.
+- Dirección ofrecida: `192.168.0.2/24`.
+- Lease: 86400 segundos.
+- Mensajes contemplados: Discover→Offer; Request→ACK, o NAK si la dirección solicitada no coincide con la asignación fija.
+- Se construyen cabeceras 802.11 FromDS, LLC/SNAP, IPv4, UDP y BOOTP/DHCP; se calculan checksums IPv4 y UDP.
+- El log agrega `wifi: DHCP rx=... offer=... ack=... nak=... malformed=...`.
+
+**Límites de esta versión:** no ofrece DNS, NAT ni salida a Internet; no equivale a conectividad WFC. Tampoco hay todavía pruebas unitarias específicas del parser/checksums ni prueba física de la respuesta en DS. La siguiente validación debe observar Discover→Offer→Request→ACK en el log y comprobar el resultado dentro del juego. Si `offer` aumenta pero no aparece `ack`, hay que investigar la recepción/aceptación de la respuesta por el hardware emulado y la DS.
 
 ## 3. Firmware y persistencia
 
@@ -115,15 +124,18 @@ Orden de aplicación:
 5. Ruta HTTPS: `salsads-red.patch`.
 6. Compilación del PKG de `tests/phase4/nucleo-jit`.
 
-### Última compilación probada
+### Última compilación: servidor DHCPv4 v1
 
-- [GitHub Actions #12](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52542490062).
+- [GitHub Actions Run #22](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52569480529).
 - Resultado: **success**, 29 de diciembre de 2026.
-- Commit del build: `5e9e4abf255948a91bf190ea2454ac8bf119cf41`.
-- Artefacto: `salsads-slot2-wifi-https-dhcpdiag-v1-run-52542490062`.
-- Incluye PKG estándar y variante GNPDRM.
+- Commit: `b2e4d759d2c879a61590546ef4ad8fb9490fb2af`.
+- Artefacto: `SalsaDS-WiFi-DHCP-Server-v1-Paquete-Run-52569480529` (ID `18164379848`).
+- ZIP SHA-256: `3f2d6b8b6c4a18a98a8564ec1c4f6a6f2d7f12df5181374b28c345b301be0ef0`.
+- Incluye PKG estándar y variante GNPDRM, ambos con Title ID `UP0001-SLDS00009`.
+- PKG estándar SHA-256: `217639f935c5c67eeee00abc8c3681f18b5e2474dd8a3e730923162b33501c8e`.
+- PKG GNPDRM SHA-256: `c54a2d9a681d02823bcf9b271ac527871c682e8ec3383812b0158dafebc1e86c`.
 
-Una ejecución verde confirma aplicación de parches y generación del PKG, no la funcionalidad de red en hardware. Los artefactos y logs de cada prueba deben conservar nombres únicos con versión/objetivo y Run ID.
+La compilación confirmó la aplicación de todos los parches, la compilación PPU de `src/core/wifi.c`, el enlace ELF, la generación de PKG y la publicación de los dos archivos. No confirma DHCP funcional en hardware. Los artefactos y logs de cada prueba deben conservar nombres únicos con versión/objetivo y Run ID.
 
 ## 6. Corrección de recepción RX v1
 
@@ -144,11 +156,12 @@ Cambios incluidos:
 - [x] Compilar el PKG con diagnóstico DHCP v1.
 - [x] Probar en PS3 con Pokémon SoulSilver.
 - [x] Confirmar que el juego emite DHCP Discover y que las tramas llegan al SoftAP.
-- [ ] Completar compilación del PKG con RX fix v1.
-- [ ] Probar en PS3 que la DS recibe una trama de datos FromDS con clasificación RX y BSSID correctos.
-- [ ] Implementar respuesta DHCP Offer en el SoftAP.
-- [ ] Completar y registrar Discover → Offer → Request → ACK.
-- [ ] Confirmar asignación IP, después DNS y finalmente acceso a Internet desde el juego.
+- [x] Integrar servidor DHCPv4 experimental y compilar los PKG estándar/GNPDRM (Run #22).
+- [ ] Instalar y probar el PKG DHCP v1 en PS3 con Pokémon SoulSilver.
+- [ ] Confirmar en el log `offer>0` y luego `ack>0`; si no ocurre, diagnosticar parser, cola RX/TX y descriptor.
+- [ ] Confirmar que el juego obtiene IP y avanza más allá del error 52000.
+- [ ] Implementar/validar ARP, DNS y la conectividad posterior; DHCP por sí solo no da Internet.
+
 - [ ] Auditar recuperación de `firmware.dat.bak` ante corrupción.
 - [ ] Validar Slot-2 en consola con un juego DS que consulte el cartucho GBA.
 - [ ] Diseñar SRAM/Flash/EEPROM y persistencia antes de declarar compatibilidad con juegos que guardan en el cartucho GBA.
@@ -158,3 +171,12 @@ Cambios incluidos:
 ## Seguridad y alcance
 
 Es un desarrollo experimental. Mantener copias de PKG y partidas antes de instalar builds nuevos. Distinguir siempre entre pruebas unitarias de PC, compilación de Actions y resultados observados en PS3. No declarar DHCP, Internet DS o compatibilidad Slot-2 basándose únicamente en que el PKG compile o el SoftAP sea visible.
+
+## 8. Entregables DHCPv4 v1 (Run 52569480529)
+
+- [PKG estándar para PS3](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52569480529/artifacts/18164379848).
+- [Variante GNPDRM](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52569480529/artifacts/18164379848) (mismo artefacto ZIP).
+- [Parche DHCPv4 v1](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/blob/main/SalsaDS-WiFi-DHCP-Server-v1.patch).
+- [Aplicador de parche](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/blob/main/SalsaDS-WiFi-DHCP-Server-v1-apply.py).
+
+Los dos PKG están dentro del artefacto ZIP y tienen nombres distintos que incluyen versión y Run ID. Instalar primero el PKG estándar. Mantener el log de la prueba con el nombre único que genera el proyecto y subirlo al repositorio después de salir del juego.
