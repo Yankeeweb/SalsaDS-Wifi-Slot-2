@@ -1,0 +1,121 @@
+diff --git a/src/core/nds.h b/src/core/nds.h
+--- a/src/core/nds.h
++++ b/src/core/nds.h
+@@ -230,6 +230,10 @@ struct nds_wifi {
+ 	uint64_t seen_r[6], seen_w[6]; /* diagnóstico: un bit por registro 0x000..0x2FE */
+ 	uint32_t n_beacon, n_probe, n_auth, n_assoc, n_data, n_other, n_reply, n_drop;
++	uint8_t data_diag_count;
++	uint16_t data_fc[8], data_len[8], data_seq[8], data_eth[8], data_sport[8], data_dport[8];
++	uint8_t data_hdr[8], data_ipproto[8], data_dhcp[8];
++	uint32_t data_xid[8];
+ };
+ 
+ struct nds_rtc {
+diff --git a/src/core/wifi.c b/src/core/wifi.c
+--- a/src/core/wifi.c
++++ b/src/core/wifi.c
+@@ -214,6 +214,67 @@ static void receive(struct nds *n, const uint8_t *frame, unsigned len)
+ 	wifi_irq(n, 0);
+ }
+ 
++static uint16_t wifi_be16(const uint8_t *p)
++{
++	return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
++}
++
++/* Registra solo metadatos de las tramas: nunca vuelca el contenido del paquete. */
++static void data_diagnostic(struct nds_wifi *w, const uint8_t *f, unsigned len)
++{
++	unsigned i, h = 24, subtype;
++	uint16_t fc, eth = 0, sport = 0, dport = 0;
++	uint8_t proto = 0, dhcp = 0;
++	uint32_t xid = 0;
++
++	if (w->data_diag_count >= 8)
++		return;
++	i = w->data_diag_count++;
++	fc = rd16le(f);
++	subtype = f[0] >> 4;
++	if ((fc & 0x0300u) == 0x0300u)
++		h += 6; /* dirección 4 */
++	if (subtype & 8u)
++		h += 2; /* control QoS */
++	if (h + 8u <= len && f[h] == 0xAA && f[h + 1] == 0xAA && f[h + 2] == 0x03) {
++		eth = wifi_be16(f + h + 6);
++		if (eth == 0x0800u && h + 8u + 20u <= len) {
++			const uint8_t *ip = f + h + 8;
++			unsigned ihl = (ip[0] & 15u) * 4u;
++			unsigned total = wifi_be16(ip + 2);
++			if ((ip[0] >> 4) == 4 && ihl >= 20u && h + 8u + ihl <= len &&
++			    total >= ihl && total <= len - h - 8u && (wifi_be16(ip + 6) & 0x1FFFu) == 0) {
++				proto = ip[9];
++				if (proto == 17 && total >= ihl + 8u) {
++					const uint8_t *udp = ip + ihl;
++					unsigned ulen = wifi_be16(udp + 4);
++					sport = wifi_be16(udp);
++					dport = wifi_be16(udp + 2);
++					if (ulen >= 8u && ulen <= total - ihl &&
++					    ((sport == 67u && dport == 68u) || (sport == 68u && dport == 67u))) {
++						const uint8_t *bootp = udp + 8;
++						unsigned left = ulen - 8u, pos = 240u;
++						if (left >= 240u && bootp[236] == 0x63 && bootp[237] == 0x82 &&
++						    bootp[238] == 0x53 && bootp[239] == 0x63) {
++							xid = ((uint32_t)bootp[4] << 24) | ((uint32_t)bootp[5] << 16) |
++							      ((uint32_t)bootp[6] << 8) | bootp[7];
++							while (pos < left) {
++								unsigned opt = bootp[pos++], olen;
++								if (opt == 0)
++									continue;
++								if (opt == 255 || pos >= left)
++									break;
++								olen = bootp[pos++];
++								if (olen > left - pos)
++									break;
++								if (opt == 53 && olen == 1)
++									dhcp = bootp[pos];
++								pos += olen;
++							}
++						}
++					}
++				}
++			}
++		}
++	}
++	w->data_fc[i] = fc;
++	w->data_len[i] = (uint16_t)len;
++	w->data_seq[i] = rd16le(f + 22);
++	w->data_eth[i] = eth;
++	w->data_sport[i] = sport;
++	w->data_dport[i] = dport;
++	w->data_hdr[i] = (uint8_t)h;
++	w->data_ipproto[i] = proto;
++	w->data_dhcp[i] = dhcp;
++	w->data_xid[i] = xid;
++}
++
+ /* Deja preparada la respuesta a una trama que la DS acaba de enviar. */
+ static void ap_input(struct nds_wifi *w, const uint8_t *f, unsigned len)
+ {
+@@ -222,7 +283,10 @@ static void ap_input(struct nds_wifi *w, const uint8_t *f, unsigned len)
+ 
+ 	if (len < 24)
+ 		return;
+-	if (type == 2) { w->n_data++; return; }
++	if (type == 2) {
++		w->n_data++;
++		data_diagnostic(w, f, len);
++		return;
++	}
+ 	if (type != 0 || (sub != 4 && memcmp(f + 16, ap_mac, 6))) { w->n_other++; return; }
+diff --git a/tests/phase1/nucleo/main.c b/tests/phase1/nucleo/main.c
+--- a/tests/phase1/nucleo/main.c
++++ b/tests/phase1/nucleo/main.c
+@@ -596,6 +596,19 @@ static void wifi_report(void)
+ 			    (unsigned)w->n_data, (unsigned)w->n_other, (unsigned)w->n_reply, (unsigned)w->n_drop);
++	for (unsigned i = 0; i < w->data_diag_count; i++)
++		salsads_log("wifi: dato[%u] fc=%04x len=%u seq=%u hdr=%u eth=%04x ip=%u udp=%u>%u dhcp=%u xid=%08x",
++			    i, (unsigned)w->data_fc[i], (unsigned)w->data_len[i], (unsigned)w->data_seq[i],
++			    (unsigned)w->data_hdr[i], (unsigned)w->data_eth[i], (unsigned)w->data_ipproto[i],
++			    (unsigned)w->data_sport[i], (unsigned)w->data_dport[i],
++			    (unsigned)w->data_dhcp[i], (unsigned)w->data_xid[i]);
+ 	for (int wr = 0; wr < 2; wr++) {
