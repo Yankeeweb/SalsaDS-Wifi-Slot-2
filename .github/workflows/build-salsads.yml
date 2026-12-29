@@ -68,8 +68,16 @@ jobs:
           git -C salsads apply --check ../parche/salsads-wifi-dhcp-diagnostico-v1.patch
           git -C salsads apply ../parche/salsads-wifi-dhcp-diagnostico-v1.patch
 
-      - name: Implementar servidor DHCPv4 del SoftAP
+      - name: Diagnosticar y aplicar servidor DHCPv4 del SoftAP
         run: |
+          echo '--- nds.h ---'
+          sed -n '218,250p' salsads/src/core/nds.h
+          echo '--- wifi.c encabezado ---'
+          sed -n '1,14p' salsads/src/core/wifi.c
+          echo '--- wifi.c ap_input ---'
+          grep -n -A48 -B2 'static void ap_input' salsads/src/core/wifi.c
+          echo '--- main.c wifi_report ---'
+          grep -n -A18 -B2 'static void wifi_report' salsads/tests/phase1/nucleo/main.c
           git -C salsads apply --check ../parche/SalsaDS-WiFi-DHCP-Server-v1.patch
           git -C salsads apply ../parche/SalsaDS-WiFi-DHCP-Server-v1.patch
 
