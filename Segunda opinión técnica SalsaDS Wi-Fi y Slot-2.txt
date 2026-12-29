@@ -1,0 +1,321 @@
+# Segunda opinión técnica: SalsaDS Wi-Fi y Slot-2
+
+El informe está bien encaminado, pero al contrastarlo con GBATEK y el código del parche Wi-Fi encontré **dos problemas adicionales importantes en la recepción de paquetes**. Uno coincide con lo que sospechaban: el campo BSSID se está comprobando en la dirección equivocada para tramas `FromDS`. El otro es más directo: la cabecera RX que genera actualmente SalsaDS clasifica las tramas de datos como si fueran tramas de gestión.
+
+Mi recomendación es no empezar todavía por NAT ni por TCP. Primero hay que conseguir que la DS reciba correctamente una respuesta DHCP a nivel de hardware emulado. Si el descriptor RX es incorrecto, podríamos implementar un servidor DHCP perfecto y el juego igualmente no procesaría sus respuestas.
+
+## 1. Cabecera RX: qué espera la DS
+
+(Documentado en GBATEK)
+
+GBATEK describe una cabecera RX de **12 bytes**, colocada inmediatamente antes de cada trama 802.11 en el búfer circular. Los campos relevantes son:
+
+| Offset | Tamaño | Contenido                                                                     |
+| ------ | ------ | ----------------------------------------------------------------------------- |
+| `0x00` | 2      | Flags de recepción                                                            |
+| `0x02` | 2      | Campo normalmente `0x0040`                                                    |
+| `0x04` | 2      | Tiempo desde el paquete anterior / campo de significado parcialmente incierto |
+| `0x06` | 2      | Velocidad en unidades de 100 kbit/s                                           |
+| `0x08` | 2      | Longitud de la trama IEEE, sin FCS                                            |
+| `0x0A` | 1 + 1  | RSSI máximo y mínimo                                                          |
+
+La parte decisiva está en los flags:
+
+| Bits bajos | Clasificación                                        |
+| ---------- | ---------------------------------------------------- |
+| `0`        | Gestión, excepto beacon                              |
+| `1`        | Beacon                                               |
+| `5`        | Control / PS-Poll                                    |
+| `8`        | Datos, subtipos 0–7                                  |
+| `15`       | BSSID de la trama coincide con el registro `W_BSSID` |
+
+El bit 4 normalmente está activado. Por eso, para una trama de datos normal, el valor básico esperado es **`0x0018`**, no `0x0010`.
+
+### Dos errores concretos en el parche actual
+
+**A. Clasificación de tramas de datos**
+
+En `receive()` el parche hace esto:
+
+```c
+uint16_t flags = frame[0] == 0x80 ? 0x0011 : 0x0010;
+```
+
+Eso solo distingue beacon de cualquier otra trama. Una trama de datos termina con `0x0010`, que indica gestión, no datos.
+
+La clasificación debería contemplar el tipo de trama 802.11 y el subtipo. Para datos ordinarios, el campo bajo debe indicar `8`, manteniendo el bit 4: `0x0018`.
+
+**B. Comparación del BSSID**
+
+Actualmente:
+
+```c
+if (!memcmp(w->regs + 0x020, frame + 16, 6))
+    flags |= 0x8000;
+```
+
+Eso compara siempre la tercera dirección. En una trama `FromDS` normal:
+
+- Address 1: destino / receptor.
+- Address 2: BSSID / transmisor del AP.
+- Address 3: origen.
+
+Por lo tanto, el BSSID está en `frame + 10`, no en `frame + 16`. Para `ToDS`, en cambio, el BSSID sí está en Address 1; para tramas sin DS, está en Address 3. La selección debe depender de los bits `ToDS` y `FromDS`, no de una posición fija.
+
+**Conclusión:** antes de programar DHCP, corregiría la clasificación RX y la selección del BSSID. Son errores verificables en el código actual, no hipótesis.
+
+## 2. ¿Qué debe corregirse en la recepción?
+
+La implementación debería distinguir explícitamente cuatro casos según los bits `ToDS` y `FromDS`:
+
+| ToDS | FromDS | Ubicación del BSSID                                            |
+| ---- | ------ | -------------------------------------------------------------- |
+| 0    | 0      | Address 3 (`+16`)                                              |
+| 1    | 0      | Address 1 (`+4`)                                               |
+| 0    | 1      | Address 2 (`+10`)                                              |
+| 1    | 1      | No hay BSSID convencional en la cabecera de cuatro direcciones |
+
+Esta tabla también aparece reflejada en la implementación de recepción de melonDS.
+
+Hay otras condiciones que no conviene olvidar:
+
+- El descriptor RX ocupa 12 bytes.
+- La longitud debe excluir el FCS.
+- Los registros del búfer circular avanzan con alineación de cuatro bytes, aunque el paquete mida otra cantidad.
+- El frame 802.11 debe ser válido, con las direcciones y el Frame Control correctos.
+- El bit 15 de los flags debe reflejar correctamente si coincide el BSSID.
+
+**Mi propuesta:** implementar primero una prueba RX independiente que inyecte una trama de datos `FromDS`, compruebe el descriptor y permita al código de la DS leerla. Después probar `ToDS` y los demás casos. Así sabremos si el problema está en la recepción emulada antes de mezclarlo con DHCP.
+
+## 3. DHCP: cómo lo implementaría
+
+(Orden recomendado)
+
+El plan de Claude es correcto, pero le agregaría una etapa previa de validación RX y separaría DHCP de la infraestructura IP completa.
+
+## Secuencia de implementación
+
+1. **RX 802.11 correcto**
+
+   Corregir clasificación, BSSID, descriptor, longitud y alineación.
+2. **DHCP mínimo**
+
+   Recibir Discover, generar Offer, recibir Request y generar ACK.
+3. **ARP e IP local**
+
+   Responder por la puerta de enlace virtual y comprobar comunicación local.
+4. **DNS**
+
+   Resolver las consultas del juego mediante un proxy DNS en la PS3.
+5. **UDP y TCP**
+
+   Implementar transporte hacia los servidores externos.
+
+### El búfer de 96 bytes
+
+La observación del informe es correcta: `reply[96]` no sirve como búfer general para construir respuestas DHCP completas.
+
+En el parche actual se usa para respuestas de gestión: búsqueda, autenticación y asociación. Para DHCP hace falta un búfer independiente, dimensionado para tramas de datos, con límites explícitos y protección frente a paquetes demasiado grandes.
+
+No aumentaría simplemente el tamaño de `reply` sin separar responsabilidades. Mantendría:
+
+- Respuestas de gestión.
+- Paquetes de datos de salida.
+- Paquetes recibidos.
+- Estado de transacciones DHCP.
+
+También agregaría contadores diferenciados: Discover recibido, Offer generado, Offer entregado, Request recibido, ACK generado y ACK entregado. Así no confundiremos generar una respuesta con conseguir que la DS la reciba.
+
+### Sobre las ocho solicitudes DHCP
+
+Hay un detalle interesante: los ocho XID registrados son diferentes.
+
+Eso no demuestra un error. Pero tampoco debemos asumir que son retransmisiones del mismo Discover: las retransmisiones de una misma transacción DHCP normalmente conservan su XID. Podrían ser intentos separados del cliente.
+
+El diagnóstico futuro debería registrar también:
+
+- `chaddr` (MAC del cliente DHCP).
+- `flags` de BOOTP.
+- `ciaddr`, `yiaddr`, `giaddr`.
+- Longitud de las opciones.
+- Máscara, router y DNS solicitados.
+- XID de cada Request y ACK.
+
+No hace falta volcar los paquetes completos al log.
+
+## 4. NAT propio o lwIP
+
+Mi recomendación es **portar lwIP y usar un proxy de conexiones hacia la red de PS3**, en lugar de desarrollar una pila TCP/IP completa desde cero.
+
+lwIP ya implementa IPv4, ARP, UDP, TCP, DNS y mecanismos de encaminamiento entre interfaces. Además, permite reducir módulos y memoria mediante configuración.
+
+**Arquitectura que recomiendo**
+
+**Pokémon SoulSilver**
+
+Cliente DS · Wi-Fi emulado
+
+**SoftAP + interfaz virtual lwIP**
+
+RX/TX 802.11 · DHCP · ARP · IP
+
+**Proxy UDP/TCP de SalsaDS**
+
+Traduce las conexiones virtuales a sockets de PS3
+
+**Red real de PS3**
+
+Conexiones externas · Wi-Fi/Ethernet de la consola
+
+### ¿Por qué no un NAT convencional?
+
+Un NAT convencional necesita recibir y reenviar paquetes IP entre dos interfaces. En nuestro caso, una interfaz es virtual y la otra es la red del sistema PS3.
+
+Los sockets normales de PS3 permiten establecer conexiones, pero no equivalen a disponer de una interfaz Ethernet física sobre la que inyectar cualquier paquete IP. Por eso, implementar un NAT transparente completo podría complicar innecesariamente el proyecto.
+
+Con un proxy:
+
+- DNS: recibir la consulta DS y resolverla mediante un socket de PS3.
+- UDP: asociar cada flujo virtual con un socket UDP real.
+- TCP: terminar la conexión TCP del lado DS en lwIP y abrir otra conexión TCP desde PS3 al servidor remoto.
+- Mantener una tabla que relacione cada conexión virtual con su socket real.
+
+Para TCP, lwIP se encarga de secuencias, ACK, retransmisiones, ventanas, cierre y control de congestión. El proxy solamente transfiere los datos entre ambos extremos. La API Raw de lwIP es apropiada si queremos controlar la memoria y los callbacks sin depender de un sistema operativo completo.
+
+**Una advertencia:** el proxy TCP no es una traducción transparente de todos los protocolos. Para el tráfico de los juegos WFC hay que probar qué servicios y puertos utiliza cada juego. No asumiría que todo funciona con una sola implementación genérica.
+
+## 5. Entropía segura para PolarSSL
+
+Encontré una alternativa concreta que merece una prueba: el syscall 865 de PS3.
+
+Está documentado como `sys_ss_random_number_generator`. El identificador de operación `2` corresponde a `sys_get_random_number`, descrito como la variante de uso estándar desde espacio de usuario. La documentación de bindings también describe esa operación como una función que rellena un búfer con bytes aleatorios.
+
+La llamada conceptual es:
+
+```c
+syscall(865, 2, buffer, size);
+```
+
+No tomaría todavía como garantizado que funciona en todos los entornos HEN. Hay que probarlo en nuestra PS3.
+
+### Implementación propuesta
+
+1. Crear un callback de entropía específico para PS3.
+2. Solicitar bytes al syscall 865, operación 2.
+3. Comprobar el código de retorno.
+4. Si falla, devolver un error de entropía a PolarSSL.
+5. Conectar el callback a `ctr_drbg_init()`.
+6. Si falla la inicialización de CTR-DRBG, abortar la conexión TLS inmediatamente.
+
+El punto 6 es especialmente importante: el backend actual de curl continúa después del fallo de `ctr_drbg_init()`. Eso puede dejar un estado criptográfico inválido y producir el mensaje engañoso que ya observamos.
+
+**No utilizaría como sustituto:**
+
+- `rand()` de C.
+- La hora del sistema.
+- El número de cuadros emulados.
+- La MAC.
+- Una semilla fija.
+- Un generador pseudoaleatorio improvisado.
+
+La MAC puede seguir generándose con una semilla no criptográfica si solo se usa como identidad local, pero no debe alimentar el generador criptográfico TLS.
+
+La fuente propuesta tiene respaldo documental, pero su disponibilidad y comportamiento criptográfico en nuestra combinación concreta de PS3, HEN y PSL1GHT deben validarse en consola. No confundiría la existencia del syscall con una prueba de funcionamiento.
+
+## 6. Slot-2: una precisión sobre Pokémon
+
+El informe también está bien orientado aquí.
+
+Cargar Pokémon Esmeralda de 16 MB en la ROM virtual no equivale a tener un cartucho GBA funcional.
+
+Para el Parque Compi de Pokémon Diamante, Perla, Platino, HeartGold y SoulSilver se necesita que el juego pueda acceder a los datos de la partida GBA, no solamente leer la cabecera de la ROM.
+
+Por lo tanto, el orden debería ser:
+
+1. Confirmar detección de la ROM de Esmeralda.
+2. Confirmar lectura del código de juego y los datos que consulta SoulSilver.
+3. Implementar la memoria de guardado correspondiente al cartucho (Flash en el caso de Pokémon Esmeralda).
+4. Implementar persistencia de ese guardado.
+5. Probar la transferencia real de Pokémon.
+
+No daría por confirmado el Parque Compi hasta que se haya realizado una prueba en consola.
+
+## 7. Temporizadores y otras limitaciones
+
+Los temporizadores Wi-Fi avanzan actualmente aproximadamente 64 microsegundos por línea de vídeo. Es una simplificación significativa.
+
+No la cambiaría todavía. Primero necesitamos completar la recepción de paquetes y DHCP. Después compararía las temporizaciones con GBATEK y con melonDS, especialmente:
+
+- `W_US_COUNT`.
+- Intervalos de beacon.
+- Tiempo de transmisión.
+- Interrupciones de recepción.
+- Temporización de respuestas.
+- Canales y estados de radio.
+
+La emulación de radio puede requerir ajustes para juegos más exigentes, pero no tenemos evidencia suficiente para afirmar que es la causa del bloqueo DHCP actual.
+
+### FFTA2 y las burbujas desplazadas
+
+Lo mantendría como un problema independiente.
+
+Compararía el mismo juego, misma región, misma partida y misma escena entre:
+
+1. PKG original de SalsaDS.
+2. SalsaDS con nuestros parches, pero sin cambios Wi-Fi.
+3. SalsaDS con la configuración RSX de referencia.
+
+Si las burbujas ya están desplazadas en el original, no es una regresión de nuestros cambios. Si solo aparecen en el PKG modificado, hay que aislar la modificación gráfica que lo provoca.
+
+No mezclaría arreglos gráficos de FFTA2 con el desarrollo Wi-Fi.
+
+---
+
+## 8. Mi veredicto sobre el plan
+
+| Propuesta                     | Mi evaluación                              |
+| ----------------------------- | ------------------------------------------ |
+| DHCP mínimo                   | Correcto, pero después de arreglar RX      |
+| Respuesta ARP                 | Necesaria                                  |
+| NAT propio                    | No lo recomiendo como primera opción       |
+| lwIP                          | Recomendado                                |
+| Proxy TCP                     | Recomendado para nuestra arquitectura      |
+| Syscall 865                   | Alternativa concreta para probar           |
+| Flash GBA                     | Necesaria para la transferencia de Pokémon |
+| Corregir temporizadores ahora | Prematuro                                  |
+| Investigar FFTA2 aparte       | Correcto                                   |
+
+## 9. Qué haría ahora en el repositorio
+
+Mi orden de trabajo sería este:
+
+**Prioridad inmediata** (Siguiente paso)
+
+**Auditoría y corrección de RX**
+
+- Clasificación de tramas de datos (`0x0018`).
+- BSSID según `ToDS` y `FromDS`.
+- Longitud sin FCS y alineación.
+- Prueba de recepción de una trama `FromDS`.
+  ---
+  **Segunda etapa**
+- Búfer de datos independiente.
+- DHCP Discover → Offer → Request → ACK.
+- Registro de cada etapa y su resultado.
+  ---
+  **Tercera etapa**
+- ARP e IP.
+- DNS.
+- UDP.
+- TCP mediante lwIP y proxy.
+  ---
+  **Trabajo paralelo**
+- Prueba del syscall de entropía.
+- Auditoría de Slot-2 y memoria Flash.
+- Diagnóstico gráfico de FFTA2 independiente.
+
+**La conclusión más importante:** Claude identificó correctamente que falta DHCP, pero el código actual tiene problemas anteriores a DHCP en la forma de entregar paquetes a la DS. Yo corregiría primero esos dos errores demostrables. Después haría un PKG de diagnóstico RX independiente, con nombre único y pruebas PC más una prueba real en SoulSilver.
+
+Así evitamos construir DHCP, ARP y TCP sobre una ruta de recepción que todavía puede estar clasificando incorrectamente las tramas.
+
+Si seguimos este orden, el próximo trabajo concreto es preparar la auditoría RX con referencias de GBATEK y melonDS, sin modificar todavía la lógica de red ni introducir lwIP.
