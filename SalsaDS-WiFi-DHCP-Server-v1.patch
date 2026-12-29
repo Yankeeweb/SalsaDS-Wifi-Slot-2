@@ -23,7 +23,7 @@ diff --git a/src/core/nds.h b/src/core/nds.h
 diff --git a/src/core/wifi.c b/src/core/wifi.c
 --- a/src/core/wifi.c
 +++ b/src/core/wifi.c
-@@ -8,2 +8,188 @@
+@@ -8,2 +8,189 @@
  #include <string.h>
  #include "core/nds_priv.h"
 +static const uint8_t ap_mac[6];
