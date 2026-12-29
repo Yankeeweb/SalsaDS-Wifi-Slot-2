@@ -1,6 +1,9 @@
 diff --git a/src/core/wifi.c b/src/core/wifi.c
 --- a/src/core/wifi.c
 +++ b/src/core/wifi.c
-@@ -249,1 +249,2 @@
+@@ -248,4 +248,5 @@
+ 	memcpy(r + 10, ap_mac, 6);
  	memcpy(r + 16, ap_mac, 6);
 +	wr16le(r + 22, (uint16_t)(w->beacon_seq++ << 4));
+ 	if (sub == 4) { /* búsqueda: la baliza sin TIM */
+ 		w->n_probe++;
