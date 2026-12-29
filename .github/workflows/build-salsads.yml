@@ -123,7 +123,7 @@ jobs:
       - name: Publicar el PKG compilado
         uses: actions/upload-artifact@v4
         with:
-          name: salsads-slot2-wifi-https-pkg
+          name: salsads-slot2-wifi-https-dhcpdiag-v1-run-${{ github.run_id }}
           path: salsads/build/salsads-nucleo-jit/*.pkg
           if-no-files-found: error
           retention-days: 14
