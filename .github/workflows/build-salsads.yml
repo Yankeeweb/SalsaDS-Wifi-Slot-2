@@ -7,6 +7,7 @@ on:
     paths:
       - "salsads-slot2-fase1.patch"
       - "salsads-wifi-paso2.patch"
+      - "salsads-wifi-rx-fix-v1.patch"
       - "salsads-wifi-secuencia-ap-v1.patch"
       - "salsads-wifi-dhcp-diagnostico-v1.patch"
       - "salsads-red.patch"
@@ -50,6 +51,11 @@ jobs:
         run: |
           git -C salsads apply --check ../parche/salsads-wifi-paso2.patch
           git -C salsads apply ../parche/salsads-wifi-paso2.patch
+
+      - name: Corregir clasificación RX y BSSID 802.11
+        run: |
+          git -C salsads apply --check ../parche/salsads-wifi-rx-fix-v1.patch
+          git -C salsads apply ../parche/salsads-wifi-rx-fix-v1.patch
 
       - name: Corregir secuencia 802.11 de respuestas SoftAP
         run: |
