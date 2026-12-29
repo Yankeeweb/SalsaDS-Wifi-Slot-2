@@ -7,6 +7,7 @@ on:
     paths:
       - "salsads-slot2-fase1.patch"
       - "salsads-wifi-paso2.patch"
+      - "salsads-wifi-secuencia-ap-v1.patch"
       - "salsads-red.patch"
       - ".github/workflows/build-salsads.yml"
   workflow_dispatch:
@@ -48,6 +49,11 @@ jobs:
         run: |
           git -C salsads apply --check ../parche/salsads-wifi-paso2.patch
           git -C salsads apply ../parche/salsads-wifi-paso2.patch
+
+      - name: Corregir secuencia 802.11 de respuestas SoftAP
+        run: |
+          git -C salsads apply --check ../parche/salsads-wifi-secuencia-ap-v1.patch
+          git -C salsads apply ../parche/salsads-wifi-secuencia-ap-v1.patch
 
       - name: Verificar y aplicar prueba HTTPS (sobre Wi-Fi paso 2)
         run: |
