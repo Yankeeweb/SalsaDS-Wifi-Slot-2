@@ -74,7 +74,7 @@ jobs:
         run: |
           python3 parche/SalsaDS-WiFi-DHCP-Server-v1-apply.py parche/SalsaDS-WiFi-DHCP-Server-v1.patch salsads
 
-      - name: DHCP v2: Broadcast BOOTP y diagnóstico de entrega RX
+      - name: "DHCP v2: Broadcast BOOTP y diagnóstico de entrega RX"
         run: |
           python3 parche/SalsaDS-WiFi-DHCP-Server-v2-apply.py salsads
 
