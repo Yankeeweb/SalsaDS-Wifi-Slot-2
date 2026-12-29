@@ -110,7 +110,7 @@ diff --git a/src/core/wifi.c b/src/core/wifi.c
 diff --git a/tests/phase1/nucleo/main.c b/tests/phase1/nucleo/main.c
 --- a/tests/phase1/nucleo/main.c
 +++ b/tests/phase1/nucleo/main.c
-@@ -596,6 +596,19 @@ static void wifi_report(void)
+@@ -3671,6 +3671,19 @@ static void wifi_report(void)
  			    (unsigned)w->n_data, (unsigned)w->n_other, (unsigned)w->n_reply, (unsigned)w->n_drop);
 +	for (unsigned i = 0; i < w->data_diag_count; i++)
 +		salsads_log("wifi: dato[%u] fc=%04x len=%u seq=%u hdr=%u eth=%04x ip=%u udp=%u>%u dhcp=%u xid=%08x",
