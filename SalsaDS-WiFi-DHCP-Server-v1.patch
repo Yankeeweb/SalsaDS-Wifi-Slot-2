@@ -1,4 +1,6 @@
 diff --git a/src/core/nds.h b/src/core/nds.h
+--- a/src/core/nds.h
++++ b/src/core/nds.h
 @@ -221,7 +221,11 @@
 -	uint8_t regs[0x300], ram[0x2000], bb[0x100];
 -	uint16_t random;
@@ -19,6 +21,8 @@ diff --git a/src/core/nds.h b/src/core/nds.h
 +	uint32_t n_beacon, n_probe, n_auth, n_assoc, n_data, n_other, n_reply, n_drop;
 +	uint32_t n_dhcp_rx, n_dhcp_offer, n_dhcp_ack, n_dhcp_nak, n_dhcp_bad;
 diff --git a/src/core/wifi.c b/src/core/wifi.c
+--- a/src/core/wifi.c
++++ b/src/core/wifi.c
 @@ -2,2 +2,187 @@
  #include <string.h>
  #include "core/nds_priv.h"
@@ -251,7 +255,7 @@ diff --git a/src/core/wifi.c b/src/core/wifi.c
 -	}
 -	w->reply_len = (uint8_t)n;
 -	w->reply_wait = 3;
--	}
+-}
 +static void ap_input(struct nds_wifi *w, const uint8_t *f, unsigned len)
 +{
 +	uint8_t *r = w->reply;
@@ -322,6 +326,8 @@ diff --git a/src/core/wifi.c b/src/core/wifi.c
 +	w->reply_wait = 3;
 +	}
 diff --git a/tests/phase1/nucleo/main.c b/tests/phase1/nucleo/main.c
+--- a/tests/phase1/nucleo/main.c
++++ b/tests/phase1/nucleo/main.c
 @@ -3675,3 +3675,6 @@
 -	salsads_log("wifi: balizas %u, busquedas %u, autenticaciones %u, asociaciones %u, datos %u, otras %u, respuestas %u, descartadas %u",
 -		    (unsigned)w->n_beacon, (unsigned)w->n_probe, (unsigned)w->n_auth, (unsigned)w->n_assoc,
