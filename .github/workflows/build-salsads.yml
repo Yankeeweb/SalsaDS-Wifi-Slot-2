@@ -11,6 +11,7 @@ on:
       - "salsads-wifi-secuencia-ap-v1.patch"
       - "salsads-wifi-dhcp-diagnostico-v1.patch"
       - "SalsaDS-WiFi-DHCP-Server-v1.patch"
+      - "SalsaDS-WiFi-DHCP-Server-v1-apply.py"
       - "salsads-red.patch"
       - ".github/workflows/build-salsads.yml"
   workflow_dispatch:
@@ -68,18 +69,9 @@ jobs:
           git -C salsads apply --check ../parche/salsads-wifi-dhcp-diagnostico-v1.patch
           git -C salsads apply ../parche/salsads-wifi-dhcp-diagnostico-v1.patch
 
-      - name: Diagnosticar y aplicar servidor DHCPv4 del SoftAP
+      - name: Aplicar servidor DHCPv4 del SoftAP por contexto exacto
         run: |
-          echo '--- nds.h ---'
-          sed -n '218,250p' salsads/src/core/nds.h
-          echo '--- wifi.c encabezado ---'
-          sed -n '1,14p' salsads/src/core/wifi.c
-          echo '--- wifi.c ap_input ---'
-          grep -n -A48 -B2 'static void ap_input' salsads/src/core/wifi.c
-          echo '--- main.c wifi_report ---'
-          grep -n -A18 -B2 'static void wifi_report' salsads/tests/phase1/nucleo/main.c
-          git -C salsads apply --check ../parche/SalsaDS-WiFi-DHCP-Server-v1.patch
-          git -C salsads apply ../parche/SalsaDS-WiFi-DHCP-Server-v1.patch
+          python3 parche/SalsaDS-WiFi-DHCP-Server-v1-apply.py parche/SalsaDS-WiFi-DHCP-Server-v1.patch salsads
 
       - name: Verificar y aplicar prueba HTTPS (sobre Wi-Fi paso 2)
         run: |
