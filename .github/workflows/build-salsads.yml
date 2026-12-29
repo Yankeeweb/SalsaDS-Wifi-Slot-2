@@ -1,12 +1,13 @@
-# Compila SalsaDS + Slot-2 + Wi-Fi SoftAP (paso 2).
-name: SalsaDS Slot-2 + Wi-Fi SoftAP PKG
+# Compila SalsaDS + Slot-2 + SoftAP + prueba HTTPS (libcurl/PolarSSL).
+name: SalsaDS Slot-2 + Wi-Fi + HTTPS PKG
 
-"on":
+on:
   push:
     branches: [main]
     paths:
       - "salsads-slot2-fase1.patch"
       - "salsads-wifi-paso2.patch"
+      - "salsads-red.patch"
       - ".github/workflows/build-salsads.yml"
   workflow_dispatch:
 
@@ -48,33 +49,67 @@ jobs:
           git -C salsads apply --check ../parche/salsads-wifi-paso2.patch
           git -C salsads apply ../parche/salsads-wifi-paso2.patch
 
-      - name: Recuperar el toolchain guardado
+      - name: Verificar y aplicar prueba HTTPS (sobre Wi-Fi paso 2)
+        run: |
+          git -C salsads apply --check ../parche/salsads-red.patch
+          git -C salsads apply ../parche/salsads-red.patch
+
+      - name: Recuperar el toolchain base
         id: tc
         uses: actions/cache@v4
         with:
           path: toolchain.tar
           key: salsa64-toolchain-69b4d844df702a9f138bd8fe5689eda4f607e8b0
 
-      - name: Construir el toolchain (solo en la primera ejecución)
+      - name: Construir el toolchain base (solo en la primera ejecución)
         if: steps.tc.outputs.cache-hit != 'true'
         run: |
           docker build -f salsa64/docker/Dockerfile -t salsa64-toolchain:dev salsa64
           docker save -o toolchain.tar salsa64-toolchain:dev
 
-      - name: Cargar el toolchain guardado
+      - name: Cargar el toolchain base guardado
         if: steps.tc.outputs.cache-hit == 'true'
         run: docker load -i toolchain.tar
+
+      - name: Generar el bundle de certificados CA
+        run: |
+          curl -fL --retry 3 https://raw.githubusercontent.com/certifi/python-certifi/bf6a4859116b0cba96673893e394298bbe529b1f/certifi/cacert.pem -o cacert.pem
+          python3 - <<'PY'
+          data = open("cacert.pem", "rb").read()
+          with open("salsads/src/platform/ps3/ca_bundle.h", "w") as f:
+              f.write("#include <stddef.h>\\nstatic const unsigned char ca_bundle[] = {\\n")
+              f.write(",\\n".join(",".join(map(str, data[i:i + 24])) for i in range(0, len(data), 24)))
+              f.write("\\n};\\nstatic const size_t ca_bundle_len = sizeof ca_bundle;\\n")
+          print("CA bundle:", len(data), "bytes")
+          PY
+
+      - name: Construir una imagen con PolarSSL y libcurl para PPU
+        run: |
+          mkdir curlimg
+          cat > curlimg/Dockerfile <<'DOCKER'
+          FROM salsa64-toolchain:dev
+          RUN apt-get update && apt-get install -y --no-install-recommends autoconf automake bison bzip2 flex libtool libtool-bin patch pkg-config wget xz-utils
+          RUN git clone https://github.com/bucanero/ps3libraries.git /tmp/libs \\
+           && git -C /tmp/libs checkout 74095b14f6327420787ca2f7fe95b0c58c835cc4 \\
+           && cd /tmp/libs/scripts \\
+           && sed -i 's|http://curl.haxx.se/download/|https://curl.se/download/|' 016-libcurl-7.64.1.sh \\
+           && bash -ex 015-polarssl-1.3.9.sh \\
+           && bash -ex 016-libcurl-7.64.1.sh \\
+           && test -f "$PS3DEV/portlibs/ppu/lib/libcurl.a" \\
+           && test -f "$PS3DEV/portlibs/ppu/lib/libpolarssl.a"
+          DOCKER
+          docker build -t salsa64-curl:dev curlimg
 
       - name: Compilar el PKG
         working-directory: salsads
         env:
-          SALSADS_IMAGE: salsa64-toolchain:dev
+          SALSADS_IMAGE: salsa64-curl:dev
         run: tools/build.sh -C tests/phase4/nucleo-jit pkg
 
       - name: Publicar el PKG compilado
         uses: actions/upload-artifact@v4
         with:
-          name: salsads-slot2-wifi-paso2-pkg
+          name: salsads-slot2-wifi-https-pkg
           path: salsads/build/salsads-nucleo-jit/*.pkg
           if-no-files-found: error
           retention-days: 14
