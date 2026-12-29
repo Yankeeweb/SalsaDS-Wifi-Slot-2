@@ -1,0 +1,74 @@
+# Compila SalsaDS + Slot-2 + Wi-Fi SoftAP (paso 2).
+name: SalsaDS Slot-2 + Wi-Fi SoftAP PKG
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pkg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout del repositorio de parches
+        uses: actions/checkout@v4
+        with:
+          path: parche
+
+      - name: Checkout de SalsaDS
+        uses: actions/checkout@v4
+        with:
+          repository: ricowp81/SalsaDS
+          ref: 93a2056c2ef6643ac1d93d58eb578cfaa51deeb0
+          path: salsads
+          fetch-depth: 0
+
+      - name: Checkout de Salsa64
+        uses: actions/checkout@v4
+        with:
+          repository: ricowp81/Salsa64
+          ref: 69b4d844df702a9f138bd8fe5689eda4f607e8b0
+          path: salsa64
+
+      - name: Verificar ambos parches
+        run: |
+          git -C salsads apply --check ../parche/salsads-slot2-fase1.patch
+          git -C salsads apply --check ../parche/salsads-wifi-paso2.patch
+
+      - name: Aplicar Slot-2 y Wi-Fi paso 2
+        run: |
+          git -C salsads apply ../parche/salsads-slot2-fase1.patch
+          git -C salsads apply ../parche/salsads-wifi-paso2.patch
+
+      - name: Recuperar el toolchain guardado
+        id: tc
+        uses: actions/cache@v4
+        with:
+          path: toolchain.tar
+          key: salsa64-toolchain-69b4d844df702a9f138bd8fe5689eda4f607e8b0
+
+      - name: Construir el toolchain (solo en la primera ejecución)
+        if: steps.tc.outputs.cache-hit != 'true'
+        run: |
+          docker build -f salsa64/docker/Dockerfile -t salsa64-toolchain:dev salsa64
+          docker save -o toolchain.tar salsa64-toolchain:dev
+
+      - name: Cargar el toolchain guardado
+        if: steps.tc.outputs.cache-hit == 'true'
+        run: docker load -i toolchain.tar
+
+      - name: Compilar el PKG
+        working-directory: salsads
+        env:
+          SALSADS_IMAGE: salsa64-toolchain:dev
+        run: tools/build.sh -C tests/phase4/nucleo-jit pkg
+
+      - name: Publicar el PKG compilado
+        uses: actions/upload-artifact@v4
+        with:
+          name: salsads-slot2-wifi-paso2-pkg
+          path: salsads/build/salsads-nucleo-jit/*.pkg
+          if-no-files-found: error
+          retention-days: 14
