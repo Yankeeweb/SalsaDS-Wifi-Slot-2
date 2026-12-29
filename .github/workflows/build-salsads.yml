@@ -142,8 +142,8 @@ jobs:
           mkdir -p artifacts
           for f in salsads/build/salsads-nucleo-jit/*.pkg; do
             case "$f" in
-              *.gnpdrm.pkg) cp "$f" "artifacts/SalsaDS-WiFi-DHCP-Server-v2-GNPDRM-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
-              *) cp "$f" "artifacts/SalsaDS-WiFi-DHCP-Server-v2-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
+              *.gnpdrm.pkg) cp "$f" "artifacts/SalsaDS-WiFi-DHCP-Server-v2.1-GNPDRM-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
+              *) cp "$f" "artifacts/SalsaDS-WiFi-DHCP-Server-v2.1-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
             esac
           done
           test -n "$(find artifacts -maxdepth 1 -name '*.pkg' -print -quit)"
@@ -151,7 +151,7 @@ jobs:
       - name: Publicar el PKG compilado
         uses: actions/upload-artifact@v4
         with:
-          name: SalsaDS-WiFi-DHCP-Server-v2-Paquete-Run-${{ github.run_id }}
+          name: SalsaDS-WiFi-DHCP-Server-v2.1-Paquete-Run-${{ github.run_id }}
           path: artifacts/*.pkg
           if-no-files-found: error
           retention-days: 14
