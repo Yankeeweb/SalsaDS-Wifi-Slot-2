@@ -180,3 +180,21 @@ Es un desarrollo experimental. Mantener copias de PKG y partidas antes de instal
 - [Aplicador de parche](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/blob/main/SalsaDS-WiFi-DHCP-Server-v1-apply.py).
 
 Los dos PKG están dentro del artefacto ZIP y tienen nombres distintos que incluyen versión y Run ID. Instalar primero el PKG estándar. Mantener el log de la prueba con el nombre único que genera el proyecto y subirlo al repositorio después de salir del juego.
+
+
+## 9. DHCPv4 v2: Broadcast BOOTP y entrega RX diferenciada
+
+Se añadió `SalsaDS-WiFi-DHCP-Server-v2-apply.py`, que se ejecuta después del aplicador v1 en el workflow `.github/workflows/build-salsads.yml`.
+
+Cambios preparados:
+
+- Lee el bit Broadcast (bit 15) del campo BOOTP Flags.
+- Si el cliente solicita broadcast, construye el Offer/ACK con Address 1 802.11 en `FF:FF:FF:FF:FF:FF` y destino IPv4 `255.255.255.255`.
+- Si no solicita broadcast, dirige la trama 802.11 a la MAC del cliente y el destino IPv4 a la dirección ofrecida `192.168.0.2`.
+- Los NAK se envían por broadcast.
+- Separa respuestas programadas, respuestas que llegan a la ruta de inserción RX, descartes y RX deshabilitado.
+- Añade contadores específicos para respuestas DHCP, para no confundir respuestas de gestión (asociación/búsqueda) con Offer/ACK/NAK.
+
+Los contadores `offer`, `ack` y `nak` siguen indicando respuestas DHCP construidas; los nuevos contadores `DHCP reply rx_enqueued/rx_drop/rx_disabled` permiten observar el siguiente tramo. La clasificación como `rx_enqueued` significa que la función de recepción no reportó descarte y avanzó por su ruta de inserción; no demuestra por sí sola que el juego haya aceptado el paquete.
+
+**Estado:** los cambios y el paso de workflow están subidos a GitHub, pero esta versión todavía no se compiló ni se probó en PS3. No instalar un PKG v2 hasta que exista un artefacto de una ejecución satisfactoria. El siguiente paso es ejecutar manualmente el workflow y revisar la aplicación exacta del script antes de probar SoulSilver.
