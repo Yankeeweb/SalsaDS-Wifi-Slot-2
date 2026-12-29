@@ -1,7 +1,7 @@
 diff --git a/src/core/nds.h b/src/core/nds.h
 --- a/src/core/nds.h
 +++ b/src/core/nds.h
-@@ -221,7 +221,11 @@
+@@ -223,7 +223,11 @@
 -	uint8_t regs[0x300], ram[0x2000], bb[0x100];
 -	uint16_t random;
 -	uint16_t beacon_lines, beacon_seq; /* punto de acceso virtual */
@@ -23,9 +23,11 @@ diff --git a/src/core/nds.h b/src/core/nds.h
 diff --git a/src/core/wifi.c b/src/core/wifi.c
 --- a/src/core/wifi.c
 +++ b/src/core/wifi.c
-@@ -2,2 +2,187 @@
+@@ -8,2 +8,188 @@
  #include <string.h>
  #include "core/nds_priv.h"
++static const uint8_t ap_mac[6];
++
 +static uint16_t ap_be16(const uint8_t *p)
 +{
 +	return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
@@ -328,7 +330,7 @@ diff --git a/src/core/wifi.c b/src/core/wifi.c
 diff --git a/tests/phase1/nucleo/main.c b/tests/phase1/nucleo/main.c
 --- a/tests/phase1/nucleo/main.c
 +++ b/tests/phase1/nucleo/main.c
-@@ -3675,3 +3675,6 @@
+@@ -3670,3 +3670,6 @@
 -	salsads_log("wifi: balizas %u, busquedas %u, autenticaciones %u, asociaciones %u, datos %u, otras %u, respuestas %u, descartadas %u",
 -		    (unsigned)w->n_beacon, (unsigned)w->n_probe, (unsigned)w->n_auth, (unsigned)w->n_assoc,
 -		    (unsigned)w->n_data, (unsigned)w->n_other, (unsigned)w->n_reply, (unsigned)w->n_drop);
