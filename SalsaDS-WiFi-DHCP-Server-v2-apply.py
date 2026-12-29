@@ -16,7 +16,7 @@ def replace_once(rel, old, new):
     count = content.count(old)
     if count != 1:
         raise SystemExit(f"{rel}: expected one exact match, found {count}: {old[:100]!r}")
-    path.write_text(content.replace(old, new, 1), encoding="utf-8", newline="\\n")
+    path.write_text(content.replace(old, new, 1), encoding="utf-8", newline="\n")
     print(f"DHCP v2 updated: {rel}")
 
 replace_once(
