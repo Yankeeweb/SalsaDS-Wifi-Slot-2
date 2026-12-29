@@ -1,7 +1,7 @@
 diff --git a/src/core/wifi.c b/src/core/wifi.c
 --- a/src/core/wifi.c
 +++ b/src/core/wifi.c
-@@ -205,7 +205,10 @@ static void receive(struct nds *n, const uint8_t *frame, unsigned len)
+@@ -205,15 +205,64 @@ static void receive(struct nds *n, const uint8_t *frame, unsigned len)
  	const unsigned total = (12u + len + 3u) & ~3u;
  	unsigned at = (reg(w, 0x054) * 2u) & 0x1FFEu;
  	const unsigned rd = (reg(w, 0x05A) * 2u) & 0x1FFEu;
