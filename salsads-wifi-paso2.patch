@@ -15,7 +15,7 @@ index 1c500a6..9711c89 100644
  
  struct nds_rtc {
 diff --git a/src/core/nds_priv.h b/src/core/nds_priv.h
-index ae43eb9..fbb46da 100644
+index ae43eb9..8be15bd 100644
 --- a/src/core/nds_priv.h
 +++ b/src/core/nds_priv.h
 @@ -81,6 +81,7 @@ void nds_event_set(struct nds *n, int ev, uint64_t when);
@@ -26,6 +26,14 @@ index ae43eb9..fbb46da 100644
  void nds_irq_update(struct nds *n, int cpu);
  void nds_halt_check(struct nds *n);
  void nds_cpu_halt(struct nds *n, int cpu); /* HALT: espera IE & IF (ARM7) o la línea de IRQ (ARM9) */
+@@ -154,6 +155,7 @@ void nds_spi_event(struct nds *n);
+ uint16_t nds_rtc_read(struct nds *n);
+ void nds_rtc_write(struct nds *n, uint16_t v, uint16_t mask);
+ void nds_fw_make(struct nds *n);
++void nds_fw_set_mac(struct nds *n, const uint8_t mac[6]);
+ 
+ /* math.c */
+ uint32_t nds_math_read(struct nds *n, uint32_t off, int sz);
 diff --git a/src/core/sched.c b/src/core/sched.c
 index 316b129..faf4abd 100644
 --- a/src/core/sched.c
@@ -38,6 +46,27 @@ index 316b129..faf4abd 100644
  	if (line == 0)
  		nds_video_frame_begin(n);
  	if (n->vid.submit_pending)
+diff --git a/src/core/spi.c b/src/core/spi.c
+index 7396569..83c867e 100644
+--- a/src/core/spi.c
++++ b/src/core/spi.c
+@@ -99,6 +99,16 @@ void nds_fw_make(struct nds *n)
+ 	put_user_block(f + 0x3FF00, 1);
+ }
+ 
++/* Cambia la MAC del firmware generado y rehace el CRC de la zona wifi (si la hay). */
++void nds_fw_set_mac(struct nds *n, const uint8_t mac[6])
++{
++	uint8_t *f = n->fw;
++
++	memcpy(f + 0x36, mac, 6);
++	if (!n->wifi_off)
++		wr16le(f + 0x2A, (uint16_t)nds_crc16(0, f + 0x2C, 0x138));
++}
++
+ /* ---- dispositivos ------------------------------------------------------------------------------------ */
+ 
+ static uint8_t fw_xfer(struct nds *n, uint8_t in)
 diff --git a/src/core/wifi.c b/src/core/wifi.c
 index 9ad2605..b827575 100644
 --- a/src/core/wifi.c
@@ -326,11 +355,234 @@ index 9ad2605..b827575 100644
  uint32_t nds_wifi_read(struct nds *n, uint32_t a, int sz)
  {
  	struct nds_wifi *w = &n->wifi;
+diff --git a/src/frontend/fwstore.c b/src/frontend/fwstore.c
+new file mode 100644
+index 0000000..30745a1
+--- /dev/null
++++ b/src/frontend/fwstore.c
+@@ -0,0 +1,102 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include <errno.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "core/nds_priv.h"
++#include "frontend/fwstore.h"
++
++static const char magic[8] = "SDSFW01";
++
++/* 1 = leído, 0 = no existe, -1 = existe pero no sirve. */
++static int read_file(const char *path, uint8_t mac[6], uint8_t *data)
++{
++	uint8_t head[14], extra;
++	FILE *f = fopen(path, "rb");
++	int ok;
++
++	if (!f)
++		return errno == ENOENT ? 0 : -1;
++	ok = fread(head, 1, sizeof head, f) == sizeof head && !memcmp(head, magic, 8) &&
++	     fread(data, 1, FWSTORE_LEN, f) == FWSTORE_LEN && fread(&extra, 1, 1, f) == 0;
++	fclose(f);
++	if (ok)
++		memcpy(mac, head + 8, 6);
++	return ok ? 1 : -1;
++}
++
++static int write_file(const struct fwstore *s, const char *path)
++{
++	char tmp[512], bak[512];
++	FILE *f;
++	int ok;
++
++	snprintf(tmp, sizeof tmp, "%s.tmp", path);
++	snprintf(bak, sizeof bak, "%s.bak", path);
++	f = fopen(tmp, "wb");
++	if (!f)
++		return -1;
++	ok = fwrite(magic, 1, 8, f) == 8 && fwrite(s->mac, 1, 6, f) == 6 &&
++	     fwrite(s->data, 1, FWSTORE_LEN, f) == FWSTORE_LEN;
++	if (fclose(f) != 0 || !ok)
++		return -1;
++	/* el anterior queda como .bak; en la PS3 rename no pisa un archivo que existe */
++	f = fopen(path, "rb");
++	if (f) {
++		fclose(f);
++		remove(bak);
++		if (rename(path, bak) != 0)
++			return -1;
++	}
++	return rename(tmp, path) == 0 ? 0 : -1;
++}
++
++/* Prefijo 00:09:BF (el de las DS) y tres bytes mezclados de la semilla. */
++static void new_mac(uint8_t mac[6], uint64_t x)
++{
++	x += 0x9E3779B97F4A7C15ull;
++	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
++	x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
++	x ^= x >> 31;
++	mac[0] = 0x00;
++	mac[1] = 0x09;
++	mac[2] = 0xBF;
++	mac[3] = (uint8_t)(x >> 16);
++	mac[4] = (uint8_t)(x >> 8);
++	mac[5] = (uint8_t)x;
++}
++
++int fwstore_load(struct fwstore *s, struct nds *n, const char *path, uint64_t seed)
++{
++	char bak[512];
++	int r = read_file(path, s->mac, s->data);
++	int result = 0;
++
++	snprintf(bak, sizeof bak, "%s.bak", path);
++	if (r == 0) /* guardado interrumpido entre los dos rename */
++		r = read_file(bak, s->mac, s->data);
++	s->ok = r >= 0;
++	if (r == 1) {
++		memcpy(n->fw + FWSTORE_OFF, s->data, FWSTORE_LEN);
++	} else {
++		new_mac(s->mac, seed);
++		memcpy(s->data, n->fw + FWSTORE_OFF, FWSTORE_LEN);
++		result = r == 0 ? 1 : -1;
++		if (r == 0 && write_file(s, path) != 0)
++			result = -1;
++	}
++	nds_fw_set_mac(n, s->mac);
++	return result;
++}
++
++int fwstore_save(struct fwstore *s, const struct nds *n, const char *path)
++{
++	if (!s->ok || !memcmp(s->data, n->fw + FWSTORE_OFF, FWSTORE_LEN))
++		return 0;
++	memcpy(s->data, n->fw + FWSTORE_OFF, FWSTORE_LEN);
++	if (write_file(s, path) != 0) {
++		s->data[0] ^= 0xFF; /* reintentar la próxima vez */
++		return -1;
++	}
++	return 1;
++}
+diff --git a/src/frontend/fwstore.h b/src/frontend/fwstore.h
+new file mode 100644
+index 0000000..849f48e
+--- /dev/null
++++ b/src/frontend/fwstore.h
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Identidad de "consola" que sobrevive entre partidas: la MAC propia de esta instalación y lo que los juegos
++ * escriben en el firmware generado (configuración WFC con su ID, y datos de usuario). Nada de Nintendo.
++ */
++#ifndef SALSADS_FWSTORE_H
++#define SALSADS_FWSTORE_H
++
++#include <stdint.h>
++
++/* Zona persistente del firmware: 0x3FA00..0x3FFFF (conexiones WFC y datos de usuario). */
++#define FWSTORE_OFF 0x3FA00u
++#define FWSTORE_LEN 0x600u
++
++struct nds;
++
++struct fwstore {
++	uint8_t mac[6];
++	uint8_t data[FWSTORE_LEN]; /* lo último que hay en disco */
++	int ok;                    /* 0 = no escribir (no se pudo leer un archivo que existe) */
++};
++
++/* Después de cargar la ROM y ANTES de nds_boot_direct. Si no hay archivo, crea una MAC a partir de `seed`.
++ * 0 = cargado, 1 = creado, -1 = archivo dañado (se usa una MAC temporal y no se toca el archivo). */
++int fwstore_load(struct fwstore *s, struct nds *n, const char *path, uint64_t seed);
++/* Escribe si el juego cambió algo. 0 = sin cambios, 1 = guardado, -1 = falló. */
++int fwstore_save(struct fwstore *s, const struct nds *n, const char *path);
++
++#endif
+diff --git a/tests/phase1/nucleo/Makefile b/tests/phase1/nucleo/Makefile
+index 639c2a5..1526177 100644
+--- a/tests/phase1/nucleo/Makefile
++++ b/tests/phase1/nucleo/Makefile
+@@ -3,7 +3,7 @@ PROGRAM := salsads-nucleo
+ TITLE   := SalsaDS núcleo
+ APPID   := SLDS00008
+ SRCS    := main.c
+-COMMON  := src/platform/ps3/log.c src/platform/ps3/audio_out.c src/audio/stretch.c src/audio/wavrec.c src/frontend/dspad.c src/frontend/layout.c \
++COMMON  := src/platform/ps3/log.c src/platform/ps3/audio_out.c src/audio/stretch.c src/audio/wavrec.c src/frontend/dspad.c src/frontend/layout.c src/frontend/fwstore.c \
+            src/jit/arec.c src/jit/arec_dec.c src/jit/arec_emit.c \
+            $(patsubst $(abspath ../../..)/%,%,$(wildcard $(abspath ../../..)/src/core/*.c $(abspath ../../..)/src/bios/*.c $(abspath ../../..)/src/cpu/*.c $(abspath ../../..)/src/gpu2d/gpu2d_ref.c $(abspath ../../..)/src/gpu2d/gpu2d_compose.c $(abspath ../../..)/src/gpu3d/gx.c $(abspath ../../..)/src/gpu3d/gx_exec.c $(abspath ../../..)/src/gpu3d/gx_selftest.c $(abspath ../../..)/src/gpu3d/r3d_ref.c $(abspath ../../..)/src/gpu3d/r3d_core.c $(abspath ../../..)/src/gpu3d/r3d_scene.c $(abspath ../../..)/src/audio/snd_mix.c))
+ LIBS    := -lrsx -lgcm_sys -lio -lsysutil -lnet -lsysmodule -lrt -llv2 -laudio -lm
 diff --git a/tests/phase1/nucleo/main.c b/tests/phase1/nucleo/main.c
-index 03653eb..64cb09c 100644
+index 03653eb..0ee6560 100644
 --- a/tests/phase1/nucleo/main.c
 +++ b/tests/phase1/nucleo/main.c
-@@ -3636,8 +3636,31 @@ static void gba_insert(void)
+@@ -65,6 +65,7 @@
+ #include "core/nds_priv.h"
+ #include "gpu2d/gpu2d_hd.h"
+ #include "frontend/dspad.h"
++#include "frontend/fwstore.h"
+ #include "spu/gpu2d/job.h"
+ #include "spu/snd/job.h"
+ #include "spu/raster3d/job.h"
+@@ -803,6 +804,32 @@ static void save_name(void)
+ 	snprintf(save_path, sizeof save_path, "%s/%s.sav", SAVE_DIR, code);
+ }
+ 
++/* ---- identidad de la consola (MAC propia y configuración WFC) ------------------------------------------------------- */
++
++#define FW_FILE "/dev_hdd0/salsads/firmware.dat"
++
++static struct fwstore fw_store;
++
++static void fw_load(void)
++{
++	u64 sec = 0, nsec = 0;
++	int r;
++
++	sysGetCurrentTime(&sec, &nsec);
++	r = fwstore_load(&fw_store, nds, FW_FILE, ((uint64_t)sec << 30) ^ (uint64_t)nsec);
++	salsads_log("consola: MAC %02x:%02x:%02x:%02x:%02x:%02x (%s)", fw_store.mac[0], fw_store.mac[1],
++		    fw_store.mac[2], fw_store.mac[3], fw_store.mac[4], fw_store.mac[5],
++		    r == 0 ? "guardada" : r == 1 ? "nueva" : "FALLO con " FW_FILE ": temporal, o sin guardar");
++}
++
++static void fw_flush(void)
++{
++	const int r = fwstore_save(&fw_store, nds, FW_FILE);
++
++	if (r)
++		salsads_log("consola: " FW_FILE " %s", r > 0 ? "guardado" : "NO se pudo guardar");
++}
++
+ /* Carga el archivo de guardado del juego, si existe (su tamaño dice qué chip es). */
+ static void save_load(void)
+ {
+@@ -3022,6 +3049,8 @@ static void render_frame(void)
+ 	frame_no++;
+ 	vid_frames_seen = frame_no;
+ 	save_flush(0);
++	if (frame_no % 300u == 0)
++		fw_flush();
+ 	if (++stat_n >= STATS_FRAMES)
+ 		log_stats();
+ }
+@@ -3238,7 +3267,7 @@ static int game_open(const char *path)
+ 	sds_input_init(&input);
+ 	memset(&keys, 0, sizeof keys);
+ 	if ((rom_file ? nds_load_rom_paged(nds, rom_file_rd, rom_file, rom_len, rom_page_shift(), (size_t)ROM_CACHE_MB << 20)
+-		      : nds_load_rom(nds, rom_buf, rom_len)) != 0 || nds_boot_direct(nds) != 0) {
++		      : nds_load_rom(nds, rom_buf, rom_len)) != 0 || (fw_load(), nds_boot_direct(nds)) != 0) {
+ 		salsads_log("FALLO la ROM no es válida (cabecera o binarios)");
+ 		nds_rom_free(nds);
+ 		nds->cart.rom = NULL;
+@@ -3267,6 +3296,7 @@ static void game_close(void)
+ 
+ 	salsads_log("cierre: guardado");
+ 	save_flush(1);
++	fw_flush();
+ 	salsads_log("cierre: esperando sonido, geometría y 3D");
+ 	if (snd_on && nds->snd.prev >= 0)
+ 		snd_wait(NULL, nds->snd.prev);
+@@ -3636,8 +3666,31 @@ static void gba_insert(void)
  	fclose(f);
  }
  
@@ -362,28 +614,91 @@ index 03653eb..64cb09c 100644
  	nds_slot2_attach(nds, NULL, 0);
  	if (gba_rom)
  		big_free(gba_rom);
+diff --git a/tests/phase4/nucleo-jit/Makefile b/tests/phase4/nucleo-jit/Makefile
+index 71a3733..eb6485f 100644
+--- a/tests/phase4/nucleo-jit/Makefile
++++ b/tests/phase4/nucleo-jit/Makefile
+@@ -5,7 +5,7 @@ PROGRAM := salsads-nucleo-jit
+ TITLE   := SalsaDS
+ APPID   := SLDS00009
+ SRCS    := ../../phase1/nucleo/main.c ../../phase0/jit-arm/rec_cache.c
+-COMMON  := src/platform/ps3/log.c src/platform/ps3/audio_out.c src/audio/stretch.c src/audio/wavrec.c src/frontend/dspad.c src/frontend/layout.c \
++COMMON  := src/platform/ps3/log.c src/platform/ps3/audio_out.c src/audio/stretch.c src/audio/wavrec.c src/frontend/dspad.c src/frontend/layout.c src/frontend/fwstore.c \
+            src/jit/arec.c src/jit/arec_dec.c src/jit/arec_emit.c \
+            $(patsubst $(abspath ../../..)/%,%,$(wildcard $(abspath ../../..)/src/core/*.c $(abspath ../../..)/src/bios/*.c $(abspath ../../..)/src/cpu/*.c $(abspath ../../..)/src/gpu2d/gpu2d_ref.c $(abspath ../../..)/src/gpu2d/gpu2d_compose.c $(abspath ../../..)/src/gpu3d/gx.c $(abspath ../../..)/src/gpu3d/gx_exec.c $(abspath ../../..)/src/gpu3d/gx_selftest.c $(abspath ../../..)/src/gpu3d/r3d_ref.c $(abspath ../../..)/src/gpu3d/r3d_core.c $(abspath ../../..)/src/gpu3d/r3d_scene.c $(abspath ../../..)/src/audio/snd_mix.c))
+ LIBS    := -lrsx -lgcm_sys -lio -lsysutil -lnet -lsysmodule -lrt -llv2 -laudio -lm
 diff --git a/tests/unit/main.c b/tests/unit/main.c
-index 16084b8..fcb98d4 100644
+index 16084b8..88a0de4 100644
 --- a/tests/unit/main.c
 +++ b/tests/unit/main.c
-@@ -39,6 +39,8 @@ void test_r3d_vrow(void);
+@@ -39,6 +39,9 @@ void test_r3d_vrow(void);
  void test_save(void);
  void test_wifi(void);
  void test_slot2(void);
 +void test_wifi_ap(void);
 +void test_wifi_join(void);
++void test_fwstore(void);
  void test_video_capture(void);
  void test_vram7(void);
  void test_jit_overlay(void);
-@@ -120,6 +122,8 @@ int main(int argc, char **argv)
+@@ -120,6 +123,9 @@ int main(int argc, char **argv)
  	test_save();
  	test_wifi();
  	test_slot2();
 +	test_wifi_ap();
 +	test_wifi_join();
++	test_fwstore();
  	test_video_capture();
  	test_vram7();
  	test_jit_overlay();
+diff --git a/tests/unit/test_fwstore.c b/tests/unit/test_fwstore.c
+new file mode 100644
+index 0000000..b687905
+--- /dev/null
++++ b/tests/unit/test_fwstore.c
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include <stdio.h>
++#include <string.h>
++#include "check.h"
++#include "core/nds_priv.h"
++#include "frontend/fwstore.h"
++
++void test_fwstore(void);
++
++static struct nds A, B;
++
++void test_fwstore(void)
++{
++	const char *p = "/tmp/salsads-fwstore-test.dat";
++	struct fwstore s, t;
++
++	remove(p);
++	remove("/tmp/salsads-fwstore-test.dat.bak");
++	nds_init(&A);
++	CHECK(fwstore_load(&s, &A, p, 1) == 1);
++	CHECK(A.fw[0x36] == 0x00 && A.fw[0x37] == 0x09 && A.fw[0x38] == 0xBF);
++	CHECK(rd16le(A.fw + 0x2A) == (uint16_t)nds_crc16(0, A.fw + 0x2C, 0x138));
++	CHECK(fwstore_save(&s, &A, p) == 0);
++	A.fw[0x3FAF0] = 0x5A; /* lo que escribiría el juego */
++	CHECK(fwstore_save(&s, &A, p) == 1);
++	nds_init(&B);
++	CHECK(fwstore_load(&t, &B, p, 999) == 0);
++	CHECK(!memcmp(t.mac, s.mac, 6) && B.fw[0x3FAF0] == 0x5A);
++	/* otra instalación, otra MAC */
++	remove(p);
++	remove("/tmp/salsads-fwstore-test.dat.bak");
++	CHECK(fwstore_load(&t, &B, p, 2) == 1);
++	CHECK(memcmp(t.mac, s.mac, 6) != 0);
++	/* un archivo dañado no se pisa */
++	FILE *f = fopen(p, "wb");
++	fputs("x", f);
++	fclose(f);
++	CHECK(fwstore_load(&t, &B, p, 3) == -1);
++	B.fw[0x3FAF0] = 1;
++	CHECK(fwstore_save(&t, &B, p) == 0);
++	remove(p);
++}
 diff --git a/tests/unit/test_wifi_ap.c b/tests/unit/test_wifi_ap.c
 new file mode 100644
 index 0000000..84a8a1a
