@@ -80,7 +80,7 @@ Interpretación:
 
 En el código introducido por `salsads-wifi-paso2.patch`, `ap_input()` contiene esta ruta para tramas 802.11 de datos: incrementa `n_data` y retorna inmediatamente. Por lo tanto, el SoftAP **no procesa el contenido de las tramas de datos ni implementa un servidor DHCP**. El parche de diagnóstico agrega observación de metadatos, pero deliberadamente no cambia ese comportamiento.
 
-La próxima implementación debe partir de las tramas Discover ya identificadas, diseñar la respuesta DHCP Offer y su transporte de vuelta por la interfaz emulada, y luego comprobar la secuencia completa Discover → Offer → Request → ACK. No se debe declarar conectividad hasta observarla en el log y en el juego.
+Antes de implementar DHCP hay que validar la ruta RX que entrega las respuestas del AP a la DS. Se añadió un parche específico para corregir la clasificación de tramas y la selección del BSSID; después de compilarlo, la primera prueba en SoulSilver debe comprobar que una trama de datos `FromDS` llega con el descriptor RX esperado. Solo entonces conviene implementar DHCP Offer y comprobar Discover → Offer → Request → ACK. No se debe declarar conectividad hasta observarla en el log y en el juego.
 
 ## 3. Firmware y persistencia
 
@@ -125,11 +125,27 @@ Orden de aplicación:
 
 Una ejecución verde confirma aplicación de parches y generación del PKG, no la funcionalidad de red en hardware. Los artefactos y logs de cada prueba deben conservar nombres únicos con versión/objetivo y Run ID.
 
-## 6. Próximos hitos
+## 6. Corrección de recepción RX v1
+
+Se añadió `salsads-wifi-rx-fix-v1.patch`, aplicado después de Wi-Fi paso 2 y antes de la corrección de secuencia SoftAP y del diagnóstico DHCP.
+
+Cambios incluidos:
+
+- Clasifica el tipo 802.11 usando Frame Control: gestión, beacon, datos y PS-Poll.
+- Las tramas de datos normales reciben el campo de clasificación RX `0x0018` (bit 4 más tipo 8), en vez de `0x0010` (gestión).
+- Selecciona la dirección BSSID según `ToDS` y `FromDS`: Address 3, Address 1 o Address 2; no inventa un BSSID convencional para WDS de cuatro direcciones.
+- Refleja More Fragments y el número de fragmento en los bits correspondientes del descriptor.
+- Rechaza tramas demasiado cortas antes de leer campos que no existen.
+
+**Estado de validación:** GitHub Actions run [#52562370715](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/actions/runs/52562370715) ya pasó la aplicación de Slot-2, Wi-Fi paso 2, RX fix, secuencia SoftAP, diagnóstico DHCP y HTTPS. La compilación del entorno PolarSSL/libcurl seguía en curso al actualizar este README. No hay todavía resultado de compilación ni prueba de esta corrección en PS3.
+
+## 7. Próximos hitos
 
 - [x] Compilar el PKG con diagnóstico DHCP v1.
 - [x] Probar en PS3 con Pokémon SoulSilver.
 - [x] Confirmar que el juego emite DHCP Discover y que las tramas llegan al SoftAP.
+- [ ] Completar compilación del PKG con RX fix v1.
+- [ ] Probar en PS3 que la DS recibe una trama de datos FromDS con clasificación RX y BSSID correctos.
 - [ ] Implementar respuesta DHCP Offer en el SoftAP.
 - [ ] Completar y registrar Discover → Offer → Request → ACK.
 - [ ] Confirmar asignación IP, después DNS y finalmente acceso a Internet desde el juego.
