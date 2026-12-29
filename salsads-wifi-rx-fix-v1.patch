@@ -1,0 +1,69 @@
+diff --git a/src/core/wifi.c b/src/core/wifi.c
+--- a/src/core/wifi.c
++++ b/src/core/wifi.c
+@@ -205,7 +205,10 @@ static void receive(struct nds *n, const uint8_t *frame, unsigned len)
+ 	const unsigned total = (12u + len + 3u) & ~3u;
+ 	unsigned at = (reg(w, 0x054) * 2u) & 0x1FFEu;
+ 	const unsigned rd = (reg(w, 0x05A) * 2u) & 0x1FFEu;
+-	uint16_t flags = frame[0] == 0x80 ? 0x0011 : 0x0010;
++	uint16_t flags = 0x0010, fc;
++	unsigned type, subtype, tods, fromds;
++	const uint8_t *bssid = NULL;
+ 	uint8_t hdr[12] = {0};
+ 
+ 	if (!(reg(w, 0x030) & 0x8000u))
+ 		return;
++	if (len < 2u) {
++		w->n_drop++;
++		return;
++	}
++	fc = rd16le(frame);
++	type = (fc >> 2) & 3u;
++	subtype = (fc >> 4) & 15u;
++	tods = (fc >> 8) & 1u;
++	fromds = (fc >> 9) & 1u;
++	if (type == 0u) { /* gestión */
++		if (len < 24u) {
++			w->n_drop++;
++			return;
++		}
++		if (subtype == 8u)
++			flags |= 1u; /* beacon */
++		bssid = frame + 16;
++	} else if (type == 1u && subtype == 10u) { /* PS-Poll */
++		if (len < 16u) {
++			w->n_drop++;
++			return;
++		}
++		flags |= 5u;
++		bssid = frame + 4;
++	} else if (type == 2u) { /* datos */
++		if (len < 24u) {
++			w->n_drop++;
++			return;
++		}
++		flags |= 8u;
++		if (tods && fromds)
++			bssid = NULL; /* WDS: cuatro direcciones, sin BSSID convencional */
++		else if (tods)
++			bssid = frame + 4;
++		else if (fromds)
++			bssid = frame + 10;
++		else
++			bssid = frame + 16;
++	} else {
++		w->n_other++;
++		return;
++	}
++	if (fc & 0x0400u)
++		flags |= 0x0100u; /* More Fragments */
++	if (type != 1u && (rd16le(frame + 22) & 0x000Fu))
++		flags |= 0x0200u; /* fragment offset != 0 */
+ 	if (end <= begin || at < begin || at >= end || total >= end - begin ||
+ 	    (rd != at && (rd + (end - begin) - at) % (end - begin) <= total)) {
+ 		w->n_drop++;
+ 		return;
+ 	}
+-	if (!memcmp(w->regs + 0x020, frame + 16, 6))
++	if (bssid && !memcmp(w->regs + 0x020, bssid, 6))
+ 		flags |= 0x8000;
