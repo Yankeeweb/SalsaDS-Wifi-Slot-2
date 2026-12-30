@@ -1,5 +1,5 @@
 # Compila SalsaDS + Slot-2 + SoftAP + prueba HTTPS (libcurl/PolarSSL).
-name: SalsaDS Slot-2 + Wi-Fi + HTTPS PKG
+name: SalsaDS DS/DSi Red Compartida UDP v1 + DHCP PKG
 
 on:
   push:
@@ -13,6 +13,7 @@ on:
       - "SalsaDS-WiFi-DHCP-Server-v1.patch"
       - "SalsaDS-WiFi-DHCP-Server-v1-apply.py"
       - "SalsaDS-WiFi-DHCP-Server-v2-apply.py"
+      - "SalsaDS-Shared-Network-UDP-v1-apply.py"
       - "salsads-red.patch"
       - ".github/workflows/build-salsads.yml"
   workflow_dispatch:
@@ -83,6 +84,10 @@ jobs:
         run: |
           python3 parche/SalsaDS-WiFi-DHCP-Server-v2-apply.py salsads
 
+      - name: "Red compartida v1: prueba UDP loopback y log único"
+        run: |
+          python3 parche/SalsaDS-Shared-Network-UDP-v1-apply.py salsads
+
       - name: Recuperar el toolchain base
         id: tc
         uses: actions/cache@v4
@@ -142,8 +147,8 @@ jobs:
           mkdir -p artifacts
           for f in salsads/build/salsads-nucleo-jit/*.pkg; do
             case "$f" in
-              *.gnpdrm.pkg) cp "$f" "artifacts/SalsaDS-WiFi-DHCP-Server-v2.1-GNPDRM-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
-              *) cp "$f" "artifacts/SalsaDS-WiFi-DHCP-Server-v2.1-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
+              *.gnpdrm.pkg) cp "$f" "artifacts/SalsaDS-Shared-Network-UDP-v1-GNPDRM-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
+              *) cp "$f" "artifacts/SalsaDS-Shared-Network-UDP-v1-PS3-Run-${GITHUB_RUN_ID}.pkg" ;;
             esac
           done
           test -n "$(find artifacts -maxdepth 1 -name '*.pkg' -print -quit)"
@@ -151,7 +156,7 @@ jobs:
       - name: Publicar el PKG compilado
         uses: actions/upload-artifact@v4
         with:
-          name: SalsaDS-WiFi-DHCP-Server-v2.1-Paquete-Run-${{ github.run_id }}
+          name: SalsaDS-Shared-Network-UDP-v1-Paquete-Run-${{ github.run_id }}
           path: artifacts/*.pkg
           if-no-files-found: error
           retention-days: 14
