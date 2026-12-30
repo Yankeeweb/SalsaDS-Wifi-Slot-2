@@ -2,7 +2,7 @@
 
 Proyecto experimental de integración para **SalsaDS en PlayStation 3**. Reúne tres líneas de trabajo: emulación de cartucho GBA en Slot-2, un punto de acceso Wi-Fi (SoftAP) para los juegos DS y una ruta de red propia de la aplicación para descargas HTTPS.
 
-> **Estado general (29 de diciembre de 2026):** el PKG combinado con servidor DHCPv4 experimental v2.1 se compiló correctamente en GitHub Actions Run #30 (52627409238). DHCP v2.1 aplica broadcast BOOTP, añade contadores de entrega RX diferenciados y usa un nombre de log único por Run ID. **Todavía falta probar en consola que la DS reciba/acepte Offer y complete Discover→Offer→Request→ACK.** El código ahora procesa DHCP Discover/Request y construye Offer/ACK/NAK; **todavía no hay prueba en consola de que la DS reciba la respuesta ni de que complete la asignación IP**. La evidencia física previa con Pokémon SoulSilver confirma balizas, autenticación/asociación observadas y solicitudes DHCP Discover recibidas por el SoftAP. La persistencia de MAC está comprobada. Slot-2 está integrado en el build, pero su compatibilidad funcional con juegos DS aún requiere pruebas específicas.
+> **Estado general (29 de diciembre de 2026):** el PKG combinado con servidor DHCPv4 experimental v2.1 se compiló correctamente en GitHub Actions Run #30 (52627409238). DHCP v2.1 aplica broadcast BOOTP, añade contadores de entrega RX diferenciados y usa un nombre de log único por Run ID. **La prueba física con DHCP v2.1 (log `dhcpv2-52627409238.log`) ya confirmó 4 Discover reconocidos y 4 Offer construidos e insertados en la ruta RX sin descartes; todavía no aparece Request, por lo que la DS no ha completado Discover→Offer→Request→ACK.** El código ahora procesa DHCP Discover/Request y construye Offer/ACK/NAK; **todavía no hay prueba en consola de que la DS reciba la respuesta ni de que complete la asignación IP**. La evidencia física previa con Pokémon SoulSilver confirma balizas, autenticación/asociación observadas y solicitudes DHCP Discover recibidas por el SoftAP. La persistencia de MAC está comprobada. Slot-2 está integrado en el build, pero su compatibilidad funcional con juegos DS aún requiere pruebas específicas.
 
 ## Estado por componente
 
@@ -159,8 +159,9 @@ Cambios incluidos:
 - [x] Integrar broadcast BOOTP y diagnóstico diferenciado de entrega RX (DHCP v2).
 - [x] Compilar PKG estándar/GNPDRM DHCP v2 (Run #27).
 - [x] Compilar DHCP v2.1 con log único por Run ID (Run #30).
-- [ ] Instalar y probar el PKG DHCP v2 en PS3 con Pokémon SoulSilver.
-- [ ] Confirmar el ciclo `Discover → Offer → Request → ACK` y que el juego obtenga IP; si se detiene, diagnosticar el punto exacto con los contadores v2.
+- [x] Instalar y probar el PKG DHCP v2.1 en PS3 con Pokémon SoulSilver; 4 Discover y 4 Offer llegan a la ruta RX interna.
+- [ ] Diagnosticar por qué SoulSilver no genera DHCP Request después de los Offer; verificar cabecera RX, BSSID, broadcast flag y contenido/dirigido 802.11 del Offer.
+- [ ] Confirmar el ciclo `Discover → Offer → Request → ACK` y que el juego obtenga IP; la prueba v2.1 se detiene después de Offer.
 - [ ] Confirmar que el juego obtiene IP y avanza más allá del error 52000.
 - [ ] Implementar/validar ARP, DNS y la conectividad posterior; DHCP por sí solo no da Internet.
 
@@ -228,3 +229,29 @@ Entregables verificados:
 - Ambos PKG tienen cabecera válida y Title ID `UP0001-SLDS00009`.
 
 **Validación:** compilación y estructura de paquetes verificadas; todavía no probado en PS3/DS. Instalar el PKG estándar y recuperar el log `dhcpv2-52627409238.log` después de la prueba.
+
+
+## 12. Resultado físico DHCP v2.1 (30 de diciembre de 2026)
+
+Log subido al repositorio: [`dhcpv2-52627409238.log`](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/blob/main/dhcpv2-52627409238.log). Es el log generado por el PKG v2.1 Run #30 y contiene 755 líneas.
+
+Resumen al cierre de la ejecución:
+
+```text
+wifi: balizas 209, busquedas 0, autenticaciones 1, asociaciones 1, datos 4, otras 1, respuestas 6, descartadas 0
+wifi: DHCP rx=4 offer=4 ack=0 nak=0 malformed=0
+wifi: reply scheduled=6 rx_enqueued=6 rx_drop=0 rx_disabled=0
+wifi: DHCP reply rx_enqueued=4 rx_drop=0 rx_disabled=0
+```
+
+Interpretación:
+
+- La DS envió cuatro DHCP Discover, todos reconocidos por el parser.
+- El SoftAP construyó cuatro DHCP Offer.
+- Las cuatro respuestas DHCP avanzaron por la ruta interna de inserción RX; no hubo descartes ni recepción deshabilitada registrados.
+- No se observó ningún DHCP Request; por tanto tampoco hubo ACK ni asignación IP confirmada.
+- `rx_enqueued` no demuestra que el software del juego haya aceptado la trama. El fallo queda delimitado entre la inserción RX emulada y la respuesta DHCP del cliente.
+
+La siguiente revisión debe instrumentar los metadatos de cada Offer justo antes de insertarlo en RX: Frame Control, Address 1/2/3, BSSID configurado y coincidencia, BOOTP Broadcast flag, XID, destino IPv4, longitud y campos del descriptor RX (flags, rate, longitud y punteros circular RX). No se deben registrar payloads completos. Con esos datos se podrá distinguir un problema de direccionamiento/cabecera de uno de descriptor, IRQ o interpretación por la DS.
+
+**Estado:** DHCP v2.1 probado en consola, recepción del Discover confirmada, Offer generado e insertado en la ruta RX; ciclo DHCP incompleto. No declarar conexión Wi-Fi DS ni obtención de IP.
