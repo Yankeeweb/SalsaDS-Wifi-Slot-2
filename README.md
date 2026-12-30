@@ -259,3 +259,23 @@ Interpretación:
 La siguiente revisión debe instrumentar los metadatos de cada Offer justo antes de insertarlo en RX: Frame Control, Address 1/2/3, BSSID configurado y coincidencia, BOOTP Broadcast flag, XID, destino IPv4, longitud y campos del descriptor RX (flags, rate, longitud y punteros circular RX). No se deben registrar payloads completos. Con esos datos se podrá distinguir un problema de direccionamiento/cabecera de uno de descriptor, IRQ o interpretación por la DS.
 
 **Estado:** DHCP v2.1 probado en consola, recepción del Discover confirmada, Offer generado e insertado en la ruta RX; ciclo DHCP incompleto. No declarar conexión Wi-Fi DS ni obtención de IP.
+
+## 14. Red compartida DS/DSi: diagnóstico UDP loopback v1
+
+Se incorpora una primera prueba aislada de la futura capa de red compartida. El objetivo inmediato no es implementar todavía el puente DSi, sino validar que la pila de sockets IP de PS3 puede enviar y recibir un datagrama UDP dentro del propio sistema.
+
+El aplicador `SalsaDS-Shared-Network-UDP-v1-apply.py` modifica el diagnóstico de red ya existente para:
+
+- Crear un socket UDP mediante la API `netSocket` de PSL1GHT.
+- Asociarlo a `127.0.0.1` con puerto efímero.
+- Configurar un timeout de recepción de dos segundos.
+- Enviar un mensaje de prueba al mismo socket y recibirlo con `netRecvFrom`.
+- Comparar longitud y contenido antes de registrar PASS.
+- Registrar fallos separados de creación, bind/getsockname, timeout, envío y recepción.
+- Cambiar el nombre del log a `sharednet-<Run ID>.log`, evitando reutilizar nombres de ejecuciones anteriores.
+
+La prueba se ejecuta junto con la descarga HTTPS existente cuando está presente el marcador `/dev_hdd0/salsads/prueba-red.txt`. No modifica la interfaz Wi-Fi DS, el servidor DHCP ni la lógica de Slot-2.
+
+**Alcance de la prueba:** un PASS validaría UDP loopback dentro de la pila de red de PS3; no demostraría todavía UDP hacia Internet, recepción desde un equipo externo, NAT ni una red DSi funcional. Si loopback pasa, la etapa siguiente será un eco UDP externo controlado; después evaluaremos libslirp o un gateway equivalente.
+
+Workflow actualizado: `.github/workflows/build-salsads.yml`. El PKG de esta prueba tendrá nombres `SalsaDS-Shared-Network-UDP-v1-*-Run-<Run ID>.pkg`. La compilación CI no sustituye la ejecución física en PS3.
