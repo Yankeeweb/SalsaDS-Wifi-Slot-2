@@ -231,6 +231,10 @@ Entregables verificados:
 **Validación:** compilación y estructura de paquetes verificadas; todavía no probado en PS3/DS. Instalar el PKG estándar y recuperar el log `dhcpv2-52627409238.log` después de la prueba.
 
 
+## 13. Auditoría de red DSi sobre la conexión de PS3
+
+Se publicó [DSi-WiFi-PS3-Bridge-Audit-20261230.md](DSi-WiFi-PS3-Bridge-Audit-20261230.md). La revisión confirma que PS3 ya usa sockets IP/UDP y libcurl HTTPS, pero no demuestra acceso Ethernet L2. melonDS conecta su NWifi DSi a una interfaz Ethernet y ofrece como referencia una red NAT virtual basada en libslirp. El upstream SalsaDS fijado por el workflow no contiene todavía el subsistema DSi. La propuesta queda aislada: primero probar UDP bidireccional en PS3 y evaluar la portabilidad de libslirp; no modificar el SoftAP DS ni afirmar que DSi/WPA está implementado.
+
 ## 12. Resultado físico DHCP v2.1 (30 de diciembre de 2026)
 
 Log subido al repositorio: [`dhcpv2-52627409238.log`](https://github.com/Yankeeweb/SalsaDS-Wifi-Slot-2/blob/main/dhcpv2-52627409238.log). Es el log generado por el PKG v2.1 Run #30 y contiene 755 líneas.
